@@ -146,7 +146,7 @@ APP = App()
 
 def data_bundle() -> dict:
     d = demo.load_data()
-    return {"institute": d["institute"], "study": d["study"], "figures": d["figures"],
+    return {"institute": d["institute"], "study": d["study"], "figures": d["figures"], "layouts": demo.LAYOUT,
             "arms": {a: dict(d["arms"][a], files=demo.arm_files(d, a)) for a in demo.ARMS},
             "questions": [dict(q, truth=demo.truth_text(d, q)) for q in d["questions"]], "prefix": demo.PREFIX,
             "runs": demo.RUNS, "checks": demo.CHECKS, "model": demo.MODEL, "check_model": demo.CHECK_MODEL}
@@ -192,8 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(STATIC / url.path[len("/static/"):])
         if url.path.startswith("/data/"):
             name = url.path[len("/data/"):]
-            pngs = {f["file"] + s for f in demo.load_data()["figures"] for s in (".png", "-plain.png")}
-            if name not in pngs:
+            if name not in demo.all_files(demo.load_data()) or not name.endswith(".png"):
                 return self._json({"error": "not found"}, 404)
             return self._file(demo.DATA / name)
         if url.path == "/api/state":

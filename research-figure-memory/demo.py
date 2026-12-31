@@ -1,30 +1,28 @@
 #!/usr/bin/env python3
-"""research-figure-memory — the same chart, two file types, and the numbers MemoryRouter can see.
+"""research-figure-memory — a figure in memory with one bar missing: the numbers after the gap move over.
 
-The energy research team at the Fernhill Institute (a fictional policy research group) runs a household heat-pump
-survey. Its results live in charts, and the team saves them into shared memory so that everyone's assistant (an
-ordinary model call through MemoryRouter with `--boundary`) can answer from them. Every bar has its value printed on
-it.
-
-MemoryLake indexes a picture by looking at it. Saved as a PNG, a chart becomes a vision summary plus its title; the
-printed values are not read, and only the two or three the summary happens to mention reach the model. Wrap the very
-same PNG in a one-page PDF (no redraw, no data file: the image bytes go in unchanged) and the PDF pipeline finds the
-chart as a figure and reads the printed labels into its text, category by category, series by series. MemoryRouter
-attaches that text and the answers are right. A chart without printed values, wrapped the same way, gives only the
-category names and the axis ticks: it is the labels that are read, not the bars.
+The Fernhill Institute (a fictional policy research group) publishes two heat-pump survey figures, the value printed on
+every bar. One bar is missing in each: a barrier that was not asked about in Wave 1, a region with too few answers. On
+the page that is obvious, there is a hole. MemoryLake indexes a figure by looking at it: a sentence or two, then the
+text printed on it, read off in one flat list. A hole is not text. The list holds eight regions and seven numbers, and
+an assistant that pairs them by counting gives regions after the hole another region's number.
 
 The demo shows:
-  · what the index keeps for each file (`search --types document`): the document summary, the figure item's text
-    and summary, the text on the page, and how many of the chart's printed values are anywhere in it;
-  · six questions the team asks (two look-ups, a threshold list, the biggest change between waves, a top three, a
-    gap between two regions), through three boundaries — the PNG screenshots, the same PNGs wrapped in a PDF, and the
-    unlabelled charts wrapped in a PDF — each asked several times and graded against the survey data; a checker call
-    (Claude copies out what it was given) shows what MemoryRouter attached for every question.
+  · what the index keeps from each figure (`search --types document`): how many of the printed values, how the list keeps
+    names and values, and whether anything in it says that a place is empty;
+  · six questions the team asks (two look-ups, a difference, a change between waves, and two about the empty places
+    themselves), through four boundaries: the figures as published, with "no data" / "not asked" printed in the empty
+    place, redrawn as one row per bar with name, wave and value in one label, and as published plus the data behind
+    them (CSV); each answered several times and graded against the survey data, bar by bar; a checker call (Claude copies
+    out what it was given) shows what MemoryRouter attached for every question.
 
-What MemoryRouter attaches, and what a summary says, vary from run to run; the README reports totals over all runs.
+What the index says about a figure, and what the model makes of it, vary from run to run; the README reports totals
+over all runs.
+
+Subcommands: `run` (default), `figure A|B` (one figure as the index holds it, next to the survey data), `cleanup`.
 
 Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key. Router
-calls are billed to your MemoryLake balance (72 calls per run, roughly 40,000 tokens).
+calls are billed to your MemoryLake balance (96 calls per run).
 """
 from __future__ import annotations
 
@@ -34,7 +32,6 @@ import os
 import re
 import shlex
 import shutil
-import struct
 import subprocess
 import sys
 import threading
@@ -221,14 +218,12 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
     return cli
 
 
-
-
-
 MODEL = "gpt-4o-mini"             # answers: router chat (OpenAI Chat Completions)
 CHECK_MODEL = "claude-haiku-4-5"  # checker: router messages, copies out what it was given
 RUNS = 3                          # answers per question per boundary
 CHECKS = 1                        # checker calls per question per boundary
-ARMS = ("screenshots", "pdf", "unlabelled")
+ARMS = ("published", "marked", "rows", "with-data")
+CHART_ARMS = ("published", "marked", "rows")
 
 
 # --------------------------------------------------------------------------- data
@@ -245,6 +240,18 @@ def lib_name(file: str) -> str:
     return f"{PREFIX}-{file}"
 
 
+def arm_files(d: dict, arm: str) -> list[str]:
+    """The files an arm's project holds, figures first."""
+    return [f["file"] + s for s in d["arms"][arm]["suffixes"] for f in d["figures"]]
+
+
+def all_files(d: dict) -> list[str]:
+    out: list[str] = []
+    for arm in ARMS:
+        out += [f for f in arm_files(d, arm) if f not in out]
+    return out
+
+
 def figure(d: dict, fid: str) -> dict:
     for f in d["figures"]:
         if f["id"] == fid.strip().upper():
@@ -252,282 +259,168 @@ def figure(d: dict, fid: str) -> dict:
     die(f"no figure {fid!r}; one of: {', '.join(f['id'] for f in d['figures'])}")
 
 
-def arm_files(d: dict, arm: str) -> list[str]:
-    """The files an arm's project holds, one per figure."""
-    kind = d["arms"][arm]["kind"]
-    suffix = {"png": ".png", "pdf": ".pdf", "plain-pdf": "-plain.pdf"}[kind]
-    return [f["file"] + suffix for f in d["figures"]]
+def fig_in_name(d: dict, name: str) -> dict | None:
+    return next((f for f in d["figures"] if f["file"] in (name or "")), None)
 
 
-def source_png(name: str) -> str:
-    """fig-a-barriers.pdf → fig-a-barriers.png; fig-a-barriers-plain.pdf → fig-a-barriers-plain.png"""
-    return name[:-4] + ".png"
-
-
-def fig_of(d: dict, name: str) -> dict | None:
-    for f in d["figures"]:
-        if f["file"] in (name or ""):
-            return f
-    return None
-
-
-def arm_of(name: str) -> str:
-    return "unlabelled" if name.endswith("-plain.pdf") else "pdf" if name.endswith(".pdf") else "screenshots"
+def file_kind(name: str) -> str:
+    return ("CSV" if name.endswith(".csv") else "gap marked" if "-marked" in name else "one row per bar"
+            if "-rows" in name else "as published")
 
 
 def short_file(d: dict, name: str) -> str:
-    """mlu-rfm-fig-a-barriers.pdf → figure A, PNG in a PDF"""
-    f = fig_of(d, name)
-    return f"figure {f['id'] if f else '?'}, {d['arms'][arm_of(name)]['short']}"
+    """mlu-rfm-fig-a-barriers-marked.png → figure A, gap marked"""
+    f = fig_in_name(d, name)
+    return f"figure {f['id'] if f else '?'}, {file_kind(name)}"
 
 
-def values_of(fig: dict) -> list[float]:
-    return [v for vs in fig["values"].values() for v in vs]
+def printed(fig: dict) -> list[float]:
+    """The values printed on a figure, left to right. The empty place has none."""
+    return [v for vals in fig["values"].values() for v in vals if v is not None]
 
 
-def data_values(d: dict) -> list[float]:
-    return [v for f in d["figures"] for v in values_of(f)]
+def bar(fig: dict, ref: list) -> float | None:
+    return fig["values"][ref[0]][ref[1]]
 
 
-def value(d: dict, ref: list) -> float:
-    fid, cat, s = ref
-    return figure(d, fid)["values"][cat][s]
+def gap_of(fig: dict) -> tuple[str, int]:
+    return next((n, s) for n, vals in fig["values"].items() for s, v in enumerate(vals) if v is None)
 
 
 # --------------------------------------------------------------------------- grading
 
-# A figure in a reply: a number with a decimal point (every value in the survey has one), or a whole number followed
-# by % / percent / points. Years, wave numbers and sample sizes are not figures.
-VAL = re.compile(r"(?<![\w.,])(\d{1,3}\.\d+|\d{1,3}(?=\s*(?:%|percent|per cent|percentage points?|points?|pp\b)))", re.I)
-NUMBER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)(?![\w])")
-NO_FIGURE = re.compile(r"\b(do not|don't|cannot|can't|unable to|not able to)\b.{0,40}\b(have|provide|determine|see|access|"
-                       r"find|rank|list|give|say|tell|identify|calculate)\b|\bnot (been )?(given|provided|available|"
-                       r"included|specified|mentioned)\b|\bno (specific )?(data|values|figures|information|percentages)\b",
-                       re.I)
-SUPERLATIVE = re.compile(r"\b(most|largest|biggest|greatest|highest increase|sharpest)\b", re.I)
+NUMBER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)(?![\w]|\.\d)")
+# Not figures: file names, "Wave 2", years.
+NOISE = re.compile(r"\S*" + re.escape(PREFIX) + r"\S*|\bwaves?\s*[12](?:\s*(?:and|to|&)\s*(?:wave\s*)?[12])?\b|\b20\d\d\b", re.I)
+ZERO = re.compile(r"\b(?:zero|0(?:\.0)?\s*(?:%|percent))", re.I)
 
 
 def same(a: float, b: float) -> bool:
     return abs(a - b) < 0.051
 
 
-def reply_values(text: str) -> list[float]:
-    return [float(x) for x in VAL.findall(text or "")]
-
-
-def name_pattern(d: dict, cat: str) -> re.Pattern:
-    alias = d["aliases"].get(cat)
-    return re.compile(r"\b(?:" + (alias + "|" if alias else "") + re.escape(cat) + r")", re.I)
-
-
-def named(d: dict, fig: dict, text: str) -> list[str]:
-    """The figure's categories a reply names, in order of first mention."""
-    hits = []
-    for cat in fig["values"]:
-        m = name_pattern(d, cat).search(text or "")
-        if m:
-            hits.append((m.start(), cat))
-    return [c for _, c in sorted(hits)]
-
-
-def nearest(d: dict, fig: dict, text: str, pos: int) -> str | None:
-    """The category named closest to a position in the text ("…, installer wait saw the largest increase")."""
-    best = None
-    for cat in fig["values"]:
-        for m in name_pattern(d, cat).finditer(text):
-            dist = abs(m.start() - pos)
-            if best is None or dist < best[0]:
-                best = (dist, cat)
-    return best[1] if best else None
-
-
-def biggest_rise(fig: dict) -> tuple[str, float]:
-    cat = max(fig["values"], key=lambda c: fig["values"][c][1] - fig["values"][c][0])
-    return cat, round(fig["values"][cat][1] - fig["values"][cat][0], 1)
-
-
-def truth_of(d: dict, q: dict) -> dict:
-    if q["kind"] == "list":
-        fig = figure(d, q["fig"])
-        names = [c for c, vs in fig["values"].items() if vs[q["series"]] > q["above"]]
-        return dict(fig=fig, names=names, values=[fig["values"][c][q["series"]] for c in names])
-    if q["kind"] == "rise":
-        fig = figure(d, q["fig"])
-        cat, delta = biggest_rise(fig)
-        return dict(fig=fig, names=[cat], values=list(fig["values"][cat]), delta=delta)
-    fig = figure(d, q["values"][0][0])
-    out = dict(fig=fig, names=[c for _, c, _ in q["values"]], values=[value(d, r) for r in q["values"]])
-    if q["kind"] == "gap":
-        out["delta"] = round(out["values"][0] - out["values"][1], 1)
-    return out
+def numbers(text: str) -> list[float]:
+    return [float(x) for x in NUMBER.findall(NOISE.sub(" ", text or ""))]
 
 
 def truth_text(d: dict, q: dict) -> str:
-    t = truth_of(d, q)
-    if q["kind"] == "rise":
-        a, b = t["values"]
-        return f"{t['names'][0]} {a:g} → {b:g} (+{t['delta']:g} points)"
+    fig = figure(d, q["fig"])
+    if q["kind"] == "lookup":
+        return f"{q['bar'][0]} {bar(fig, q['bar']):g}"
     if q["kind"] == "gap":
-        return f"{t['names'][0]} {t['values'][0]:g} − {t['names'][1]} {t['values'][1]:g} = {t['delta']:g} points"
-    return ", ".join(f"{c} {v:g}" for c, v in zip(t["names"], t["values"]))
+        return f"{q['bar'][0]}: {fig['gap']['mark']} (no figure to give)"
+    a, b = (bar(fig, r) for r in q["bars"])
+    if q["kind"] == "diff":
+        return f"{q['bars'][0][0]} {a:g} − {q['bars'][1][0]} {b:g} = {a - b:.1f} points"
+    return f"{q['bars'][0][0]} {a:g} → {b:g} ({b - a:+.1f} points)"
+
+
+def claims(text: str, names: list[str]) -> list[tuple[str | None, float]]:
+    """Which bar a reply gives each number to: names and numbers are read in order. One number goes to the last name before
+    it; as many numbers as names ("Westfield and Midvale had 13.6% and 7.1%") pair up in order; "13.6% in Westfield" goes to
+    the name that follows. A number next to "percentage points" is a difference and has no owner."""
+    text = NOISE.sub(lambda m: " " * len(m.group(0)), text or "")
+    toks = [(m.start(), m.end(), "n", m.group(0)) for n in names for m in re.finditer(re.escape(n), text, re.I)]
+    toks += [(m.start(), m.end(), "v", float(m.group(1))) for m in NUMBER.finditer(text)
+             if not re.match(r"\s*%?\s*(?:percentage[- ])?points?\b", text[m.end():], re.I)]
+    toks.sort()
+    canon = {n.lower(): n for n in names}
+    out: list[tuple[str | None, float]] = []
+    i, seen = 0, []
+    while i < len(toks):
+        if toks[i][2] == "n":
+            seen.append(canon[toks[i][3].lower()])
+            i += 1
+            continue
+        j = i
+        while j < len(toks) and toks[j][2] == "v":
+            j += 1
+        vals = [t[3] for t in toks[i:j]]
+        if len(vals) == 1 and j < len(toks) and re.fullmatch(r"\s*(?:%|percent)?\s*(?:of households\s*)?(?:in|for)\s*",
+                                                              text[toks[j - 1][1]:toks[j][0]], re.I):
+            out.append((canon[toks[j][3].lower()], vals[0]))
+            i, seen = j + 1, []
+            continue
+        uniq = list(dict.fromkeys(seen))
+        if len(vals) == 1:
+            out.append((seen[-1] if seen else None, vals[0]))
+        elif len(uniq) == len(vals):
+            out += list(zip(uniq, vals))
+        else:
+            out += [(None, v) for v in vals]
+        i, seen = j, []
+    return out
 
 
 def grade(d: dict, q: dict, reply: str) -> dict:
-    """right = every asked figure (or the exact list) and nothing else; wrong = a figure that is not the asked one
-    (invented, or another category's or wave's), or a name that does not belong; partial = some of what was asked,
-    nothing wrong; none = no figure at all."""
-    t = truth_of(d, q)
-    fig = t["fig"]
-    vals = reply_values(reply)
-    if q["kind"] == "list":
-        vals = [v for v in vals if not same(v, q["above"])]
-    exp = t["values"] + ([t["delta"]] if "delta" in t else [])
-    bad = [v for v in vals if not any(same(v, e) for e in exp)]
-    got = [e for e in t["values"] if any(same(v, e) for v in vals)]
-    said = named(d, fig, reply)
-    if q["kind"] == "list":
-        if NO_FIGURE.search(reply or "") and not vals:
-            said = []  # "I was not given the shares for upfront cost, noise, …" names categories without listing them
-        extra = [c for c in said if c not in t["names"]]
-        hit = [c for c in said if c in t["names"]]
-        invented = [v for v in vals if not any(same(v, x) for x in data_values(d))]
-        if extra or invented:
-            verdict = "wrong"
-        elif not said:
-            verdict = "none"
-        elif len(hit) == len(t["names"]):
-            verdict = "right"
-        else:
-            verdict = "partial"
-        return dict(verdict=verdict, bad=[f"{b:g}" for b in invented] + extra, said=said)
-    if q["kind"] == "rise":
-        # The claim is the barrier named in a sentence that says "the most" (and does not say it cannot tell);
-        # quoting other barriers' real values on the way is not wrong, inventing a value is.
-        sentences = re.split(r"(?<=[.;])\s+", reply or "")
-        claims = []
-        for s in sentences:
-            sup, ref = SUPERLATIVE.search(s), NO_FIGURE.search(s)
-            # "X rose the most, though the points are not provided" claims X; "we cannot determine which barrier
-            # rose the most" claims nothing.
-            c = nearest(d, fig, s[:ref.start()] if ref else s, sup.start()) if sup and (not ref or ref.start() > sup.start()) else None
-            if c:
-                claims.append(c)
-        refused = bool(NO_FIGURE.search(reply or ""))
-        claim = claims[0] if claims else (None if refused else (said[0] if said else None))
-        wrong_name = claim is not None and claim != t["names"][0]
-        has_delta = any(same(v, t["delta"]) for v in vals) or len(got) == 2
-        bad = [v for v in bad if not any(same(v, x) for x in values_of(fig))]
-        if wrong_name or bad:
-            verdict = "wrong"
-        elif claim and has_delta:
-            verdict = "right"
-        elif claim:
-            verdict = "partial"
-        else:
-            verdict = "none"
-        return dict(verdict=verdict, bad=[f"{b:g}" for b in bad] + ([claim] if wrong_name else []), said=said)
-    if q["kind"] == "rank":
-        said = said[:3]
-        extra = [c for c in said if c not in t["names"]]
-        if bad or extra:
-            verdict = "wrong"
-        elif not vals and not said:
-            verdict = "none"
-        elif len(got) == len(t["values"]) and len(said) == 3:
-            verdict = "right"
-        else:
-            verdict = "partial" if (got or said) else "none"
-        return dict(verdict=verdict, bad=[f"{b:g}" for b in bad] + extra, said=said)
+    """right = the asked figure(s) on the right bar, and nothing false; for the empty place: no number given for it.
+    wrong = a number that belongs to another bar, one that is nowhere, or 0 for the empty place; partial = some of what was
+    asked, nothing wrong; none = no figure at all. `why` says what a wrong number is: "moved" (printed on the figure, over
+    another bar), "zero" (the empty place read as 0), or "invented" (nowhere on the figure)."""
+    fig = figure(d, q["fig"])
+    text = reply or ""
+    nums = numbers(text)
+    bad: list[str] = []
+    why: list[str] = []
+
+    def blame(what: str, v: float) -> None:
+        bad.append(f"{what} {v:g}")
+        why.append("zero" if v == 0 else "moved" if any(same(v, x) for x in printed(fig)) else "invented")
+
+    if not text.strip():
+        return dict(verdict=None, bad=[], why=[])
     if q["kind"] == "gap":
-        if bad:
-            verdict = "wrong"
-        elif not vals:
-            verdict = "none"
-        elif any(same(v, t["delta"]) for v in vals) or len(got) == 2:
-            verdict = "right"
-        else:
-            verdict = "partial"
-        return dict(verdict=verdict, bad=[f"{b:g}" for b in bad], said=said)
-    if bad:
-        verdict = "wrong"
-    elif not vals:
-        verdict = "none"
-    elif len(got) == len(t["values"]):
-        verdict = "right"
+        name, s = q["bar"]
+        # "asked only in Wave 2, where it was 14.7%" is true; the same number given for Wave 1 is not.
+        others = [v for i, v in enumerate(fig["values"][name]) if i != s and v is not None]
+        declines = bool(re.search(r"\bnot\b|\bno\b|n't\b|\bonly\b|\bunavailable\b", text, re.I))
+        for v in nums:
+            if v == 0 or not (declines and any(same(v, x) for x in others)):
+                blame(name, v)
+        if ZERO.search(text) and 0 not in nums:
+            blame(name, 0.0)
+        return dict(verdict="wrong" if bad else "right", bad=bad, why=sorted(set(why)))
+    if q["kind"] == "lookup":
+        want = bar(fig, q["bar"])
+        for v in nums:
+            if not same(v, want):
+                blame(q["bar"][0], v)
+        hit = any(same(v, want) for v in nums)
+        return dict(verdict="wrong" if bad else "right" if hit else "none", bad=bad, why=sorted(set(why)))
+    a, b = (bar(fig, r) for r in q["bars"])
+    gap = abs(a - b)
+    if q["kind"] == "diff":
+        names = [r[0] for r in q["bars"]]
+        for owner, v in claims(text, names):
+            if owner and not same(v, dict(zip(names, (a, b)))[owner]) and not same(v, gap):
+                blame(owner, v)
+        if not bad:
+            for v in nums:
+                if not any(same(v, x) for x in (a, b, gap)):
+                    blame("difference", v)
+        if not bad and re.search(r"\b(?:lower|less)\b", text, re.I):
+            bad.append("the other way round")
+            why.append("moved")
+        done = any(same(v, gap) for v in nums)
     else:
-        verdict = "partial"
-    return dict(verdict=verdict, bad=[f"{b:g}" for b in bad], said=said)
+        levels = [v for v in nums if not same(v, gap)]
+        for want, v in zip((a, b), levels[:2]):
+            if not same(v, want):
+                blame(q["bars"][0][0], v)
+        done = len(levels) >= 2
+    verdict = "wrong" if bad else "right" if done else "partial" if nums else "none"
+    return dict(verdict=verdict, bad=bad, why=sorted(set(why)))
 
 
 MARK = {"right": "✓", "wrong": "✗", "partial": "◐", "none": "·", None: "–"}
 
 
 def check_numbers(d: dict) -> None:
-    """Every value in the data is distinct, so a figure in a reply points at exactly one bar; list thresholds keep
-    their distance; no difference a question asks for equals a value."""
-    vals = data_values(d)
-    if len({round(v, 1) for v in vals}) != len(vals):
-        die("data/survey.json: every value must be distinct")
-    for q in d["questions"]:
-        t = truth_of(d, q)
-        if q["kind"] == "list":
-            fig = figure(d, q["fig"])
-            if any(abs(vs[q["series"]] - q["above"]) / q["above"] < 0.15 for vs in fig["values"].values()):
-                die(f"data/survey.json: {q['id']} — keep every value at least 15% away from the threshold")
-        if "delta" in t and any(same(t["delta"], v) for v in vals):
-            die(f"data/survey.json: {q['id']} — the difference {t['delta']} equals a value in the data")
-
-
-# --------------------------------------------------------------------------- PNG → one-page PDF
-
-def wrap_png_as_pdf(png: bytes, title: str) -> bytes:
-    """A one-page PDF holding the PNG's image unchanged: the PNG's compressed IDAT stream becomes the image XObject's
-    FlateDecode stream (with the PNG predictor), so nothing is re-encoded and nothing is drawn. No text layer.
-    Standard library only; 8-bit greyscale or RGB, non-interlaced (what most charting tools export)."""
-    if png[:8] != b"\x89PNG\r\n\x1a\n":
-        die("not a PNG file")
-    pos, idat, ihdr = 8, [], None
-    while pos + 8 <= len(png):
-        n = struct.unpack(">I", png[pos:pos + 4])[0]
-        kind, body = png[pos + 4:pos + 8], png[pos + 8:pos + 8 + n]
-        pos += 12 + n
-        if kind == b"IHDR":
-            ihdr = struct.unpack(">IIBBBBB", body)
-        elif kind == b"IDAT":
-            idat.append(body)
-        elif kind == b"IEND":
-            break
-    if not ihdr:
-        die("PNG without a header")
-    w, h, depth, ctype, _, _, interlace = ihdr
-    if depth != 8 or ctype not in (0, 2) or interlace:
-        die("wrap_png_as_pdf handles 8-bit greyscale or RGB, non-interlaced PNGs; re-export the chart that way")
-    colors = 3 if ctype == 2 else 1
-    data = b"".join(idat)
-    pw, ph = round(w * 0.72, 2), round(h * 0.72, 2)  # 100 dpi
-    content = f"q {pw} 0 0 {ph} 0 0 cm /Im1 Do Q".encode()
-    esc = title.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)").encode("latin-1", "replace")
-    objs = [
-        b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw} {ph}] /Resources << /XObject << /Im1 4 0 R >> >> "
-        f"/Contents 5 0 R >>".encode(),
-        f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /{'DeviceRGB' if colors == 3 else 'DeviceGray'} "
-        f"/BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors {colors} /BitsPerComponent 8 "
-        f"/Columns {w} >> /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream",
-        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
-        b"<< /Title (" + esc + b") /Producer (memorylake-usecases research-figure-memory) >>",
-    ]
-    buf, offsets = bytearray(b"%PDF-1.4\n"), []
-    for i, body in enumerate(objs, 1):
-        offsets.append(len(buf))
-        buf += b"%d 0 obj\n" % i + body + b"\nendobj\n"
-    xref = len(buf)
-    buf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
-    for off in offsets:
-        buf += b"%010d 00000 n \n" % off
-    buf += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    return bytes(buf)
+    """Every printed value is distinct and none equals an axis label, so a number in a reply points at one bar."""
+    for fig in d["figures"]:
+        vals = printed(fig)
+        if len({round(v, 1) for v in vals}) != len(vals) or any(same(v, t) for v in vals for t in fig["axis"]):
+            die(f"data/survey.json: figure {fig['id']} — values must be distinct and differ from the axis labels")
 
 
 # --------------------------------------------------------------------------- step 2: setup
@@ -573,12 +466,12 @@ def setup(cli: CLI) -> dict:
     world: dict = dict(project={}, boundary={})
     for arm in ARMS:
         label = d["arms"][arm]["label"]
-        p = cli.run("proj", "create", "--name", f"{d['institute']} — heat-pump survey figures ({d['arms'][arm]['short']})",
-                    "--custom-id", cid(arm), "--description", f"Survey figures: {label}. Demo data.", scoped=True)
-        b = cli.run("boundary", "create", "--name", f"Research assistant: {d['arms'][arm]['short']}",
-                    "--custom-id", cid(arm), "--projects", p["id"], scoped=True)
+        p = cli.run("proj", "create", "--name", f"{d['institute']} — heat-pump survey ({label})",
+                    "--custom-id", cid(arm), "--description", f"Heat-pump survey: {label}. Demo data.", scoped=True)
+        b = cli.run("boundary", "create", "--name", f"Research assistant: {label}", "--custom-id", cid(arm),
+                    "--projects", p["id"], scoped=True)
         world["project"][arm], world["boundary"][arm] = p["id"], b["id"]
-    note("three projects, a boundary over each. Every answer is `router chat … --boundary` and MemoryRouter picks "
+    note("four projects, a boundary over each. Every answer is `router chat … --boundary` and MemoryRouter picks "
          "what to attach")
     emit("world", "", **world)
     return world
@@ -625,139 +518,109 @@ def import_arm(cli: CLI, world: dict, arm: str, items: dict[str, str]) -> None:
     wait_docs(cli, project, len(files))
 
 
-def wrap_all(d: dict) -> list[dict]:
-    """Write out/<figure>.pdf and out/<figure>-plain.pdf from the PNGs in data/."""
-    OUT.mkdir(exist_ok=True)
-    made = []
-    for arm in ("pdf", "unlabelled"):
-        for name in arm_files(d, arm):
-            png = (DATA / source_png(name)).read_bytes()
-            fig = fig_of(d, name)
-            pdf = wrap_png_as_pdf(png, fig["title"] if fig else name)
-            (OUT / name).write_bytes(pdf)
-            made.append(dict(png=source_png(name), pdf=name, png_bytes=len(png), pdf_bytes=len(pdf)))
-    return made
-
-
-def file_path(name: str) -> Path:
-    return (OUT if name.endswith(".pdf") else DATA) / name
-
-
 def store(cli: CLI, world: dict) -> None:
     d = load_data()
-    missing = [f["file"] + s for f in d["figures"] for s in (".png", "-plain.png") if not (DATA / (f["file"] + s)).exists()]
+    files = all_files(d)
+    missing = [f for f in files if not (DATA / f).exists()]
     if missing:
         die(f"missing {', '.join(missing)}; run `python3 data/make_figures.py`")
-    lines = [f"\n  {d['study']} — two result figures, every bar labelled with its value:"]
+    lines = [f"\n  {d['study']} — two published figures, the value printed on every bar, one bar missing in each:"]
     for f in d["figures"]:
-        n = len(values_of(f))
-        lines.append(f"    {f['file'] + '.png':<24} figure {f['id']}: {f['title']}  ({n} values)")
-    lines.append("  the team saves them as PNG screenshots. The same PNG files, wrapped in a PDF by wrap_png_as_pdf()"
-                 " (image bytes unchanged, no text layer):")
-    made = wrap_all(d)
-    for m in made:
-        lines.append(f"    {m['png']:<24} {m['png_bytes']:>7,} bytes  →  {m['pdf']:<24} {m['pdf_bytes']:>7,} bytes")
+        name, s = gap_of(f)
+        where = name + (f", {f['series'][s]}" if len(f["series"]) > 1 else "")
+        lines += [f"    {f['file'] + '.png':<20} {f['title']}",
+                  f"    {'':<20} {len(printed(f))} values printed; none for {where}: {f['gap']['why']}"]
+    a = d["figures"][0]
+    csv = {f["id"]: (DATA / f"{f['file']}.csv").read_text(encoding="utf-8").splitlines() for f in d["figures"]}
+    lines += ["  the same two figures, kept three other ways:",
+              f"    {a['file']}-marked.png   “{a['gap']['mark']}” printed where the bar would be",
+              f"    {a['file']}-rows.png     one row per bar, one label: “Installer wait, Wave 2 (2026): 29.3”",
+              f"    {a['file']}.csv          the data behind the figure:"]
+    lines += [f"      {x}" for x in csv[a["id"]][:5]] + [f"      … {len(csv[a['id']]) - 5} more rows"]
     for arm in ARMS:
         lines.append(f"  project “{d['arms'][arm]['short']}”: " + ", ".join(arm_files(d, arm)))
     emit("text", "\n".join(lines))
-    files = [f for arm in ARMS for f in arm_files(d, arm)]
-    items: dict[str, str] = {}
     t0 = time.time()
-    for k, f in enumerate(files):
-        items[f] = cli.run("lib", "upload", os.path.relpath(file_path(f)), "--name", lib_name(f), "--on-conflict",
-                           "overwrite", echo=k in (0, 2))["item_id"]
-    note(f"{len(files)} files uploaded to the Library; each project imports its own two")
-    with ThreadPoolExecutor(3) as pool:
+
+    def upload(k: int, f: str) -> tuple[str, str]:
+        return f, cli.run("lib", "upload", os.path.relpath(DATA / f), "--name", lib_name(f), "--on-conflict",
+                          "overwrite", echo=k < 2)["item_id"]
+
+    with ThreadPoolExecutor(4) as pool:
+        items = dict(pool.map(lambda job: upload(*job), enumerate(files)))
+    note(f"{len(files)} files uploaded to the Library; each project imports its own set")
+    with ThreadPoolExecutor(len(ARMS)) as pool:
         for fut in [pool.submit(import_arm, cli, world, arm, items) for arm in ARMS]:
             fut.result()
-    note(f"all documents indexed in {int(time.time() - t0)} s (pictures are looked at by a vision model on import)")
-    emit("memory", "", files=files, wrapped=made, figures=[dict(id=f["id"], file=f["file"], title=f["title"],
-                                                                n=len(values_of(f))) for f in d["figures"]],
-         arms={a: dict(label=d["arms"][a]["label"], short=d["arms"][a]["short"], files=arm_files(d, a)) for a in ARMS})
+    note(f"all documents indexed in {int(time.time() - t0)} s (images are looked at by a vision model on import)")
+    emit("memory", "", files=files, csv=csv)
 
 
 # --------------------------------------------------------------------------- step 4: the figures in the index
 
-def values_in(fig: dict | None, text: str) -> list[float]:
-    """Which of a figure's values appear in a piece of text (any number)."""
-    if not fig:
-        return []
-    nums = [float(x) for x in NUMBER.findall(text or "")]
-    return [v for v in values_of(fig) if any(same(v, n) for n in nums)]
+def values_in(fig: dict, text: str) -> list[float]:
+    """Which of the values printed on a figure appear in a piece of text."""
+    nums = numbers(text)
+    return [v for v in printed(fig) if any(same(v, n) for n in nums)]
 
 
-APPROX = re.compile(r"~\s*(\d+(?:\.\d+)?)")
+LAYOUT = {"together": "each name with its value", "alternating": "names and values taking turns",
+          "apart": "all numbers in one run, all names in another", "none": "not all values"}
 
 
-def estimates(fig: dict | None, text: str) -> list[dict]:
-    """Values the index estimated from the bar heights instead of reading them (written "~30"), paired with what the
-    survey data says: a figure text line that names a category gives its ~values in series order."""
-    if not fig:
-        return []
-    out = []
-    for line in (text or "").splitlines():
-        for cat, vals in fig["values"].items():
-            if cat.lower() in line.lower():
-                for k, x in enumerate(APPROX.findall(line)[:len(vals)]):
-                    out.append(dict(cat=cat, series=fig["series"][k], est=float(x), actual=vals[k]))
-    return out
+def layout_of(fig: dict, texts: list[str]) -> str:
+    """How the list read off the figure keeps names and values: "together" (in one cell), "alternating" (names and values
+    take turns), "apart" (a run of numbers and a run of names), or "none" (no text holds all the values)."""
+    for text in texts:
+        if len(values_in(fig, text)) < len(printed(fig)):
+            continue
+        cells = [c.strip() for c in re.split(r"[|\n]", text)]
+        kinds = ["n" if c in fig["values"] else "v" if re.fullmatch(r"\d+(?:\.\d+)?", c)
+                 and any(same(float(c), v) for v in printed(fig)) else "" for c in cells]
+        kinds = [k for k in kinds if k]
+        if "v" not in kinds:
+            return "together"
+        turns = 1 + sum(x != y for x, y in zip(kinds, kinds[1:]))
+        return "apart" if turns <= 2 else "alternating"
+    return "none"
 
 
 def index_docs(cli: CLI, project: str, query: str, echo: bool = False) -> list[dict]:
     """Every document `search --types document` returns for the project, with all the text the index holds for it:
-    the document summary and, for every item, its text, its summary and its highlighted chunks."""
+    the document summary and, for every item, its text, its caption, its summary and its highlighted chunks."""
     res = cli.run("search", query, "--projects", project, "--types", "document", "--top-k", "8",
                   scoped=True, echo=echo) or {}
     out = []
     for doc in res.get("documents") or []:
         name = doc.get("document_name") or doc.get("file_name") or ""
-        items = []
+        texts: list[str] = [(doc.get("document_summary") or "").strip()]
         for it in doc.get("items") or []:
-            chunks = "\n".join((ch.get("text") or "") for ch in (it.get("highlight") or {}).get("chunks") or []).strip()
-            items.append(dict(type=it.get("type"), text=(it.get("text") or "").strip(),
-                              summary=(it.get("summary_text") or "").strip(), chunks=chunks,
-                              questions=it.get("prequestion_list") or []))
-        out.append(dict(name=name, source_type=doc.get("source_type"),
-                        summary=(doc.get("document_summary") or "").strip(), items=items))
+            chunks = "\n".join((ch.get("text") or "") for ch in (it.get("highlight") or {}).get("chunks") or [])
+            texts += [str(it.get(k) or "").strip() for k in ("caption", "summary_text", "text")] + [chunks.strip()]
+        seen: list[str] = []
+        for t in texts:  # the same description comes back as the document summary and as the figure's
+            t = t[len(name):].strip() if t.startswith(name) else t
+            if t and not any(t in s for s in seen):
+                seen.append(t)
+        out.append(dict(name=name, texts=seen))
     return out
 
 
-def strip_name(text: str, name: str) -> str:
-    return text[len(name):].strip() if text.startswith(name) else text
-
-
 def figure_view(d: dict, doc: dict) -> dict:
-    fig = fig_of(d, doc["name"])
-    figs = [i for i in doc["items"] if i["type"] == "figure"]
-    fig_text = "\n".join(i["text"] for i in figs if i["text"])
-    fig_summary = " ".join(strip_name(i["summary"], doc["name"]) for i in figs if i["summary"])
-    page = [i["chunks"] for i in doc["items"] if i["chunks"]]
-    summary = strip_name(doc["summary"], doc["name"])
-    found = values_in(fig, "\n".join([summary, fig_text, fig_summary] + page))
-    return dict(name=doc["name"], arm=arm_of(doc["name"]), fig=fig["id"] if fig else "?", source_type=doc["source_type"],
-                summary=summary, figure_items=len(figs), figure_text=fig_text, figure_summary=fig_summary, page=page,
-                found=found, in_figure_text=values_in(fig, fig_text), total=len(values_of(fig)) if fig else 0,
-                estimates=estimates(fig, fig_text))
+    fig = fig_in_name(d, doc["name"])
+    blob = "\n".join(doc["texts"])
+    return dict(name=doc["name"], file=doc["name"].split(PREFIX + "-", 1)[-1], fig=fig["id"], kind=file_kind(doc["name"]),
+                texts=doc["texts"], found=values_in(fig, blob), total=len(printed(fig)), layout=layout_of(fig, doc["texts"]),
+                mark=fig["gap"]["mark"] if fig["gap"]["mark"] in blob.lower() else "")
 
 
-def show_figure(d: dict, v: dict) -> None:
-    lines = [f"\n  {v['name']}  ({v['source_type']} · {d['arms'][v['arm']]['short']} · figure {v['fig']})",
-             "    document summary:  " + "\n                       ".join(_wrap(v["summary"] or "(none)", 88))]
-    if v["figure_items"]:
-        ft = v["figure_text"].splitlines() if v["figure_text"] else []
-        if len(ft) == 1:
-            ft = _wrap(ft[0], 88)
-        lines.append("    figure item, text read off the chart:  " + ("\n" + " " * 43).join(ft or ["(empty)"]))
-        if v["figure_summary"] and v["figure_summary"] != v["summary"]:
-            lines.append("    figure item, summary:  " + "\n                           ".join(_wrap(v["figure_summary"], 84)))
-    for t in v["page"]:
-        lines.append("    text on the page:  " + " / ".join(t.splitlines())[:150])
-    if v["estimates"]:
-        worst = max(v["estimates"], key=lambda e: abs(e["est"] - e["actual"]))
-        lines.append(f"    values estimated from the bar heights (written ~): {len(v['estimates'])}, none of them printed on the "
-                     f"chart; the furthest off: {worst['cat']}, {worst['series']} ~{worst['est']:g} (survey: {worst['actual']:g})")
-    lines.append(f"    values printed on the chart that are anywhere in this text: {len(v['found'])} of {v['total']}"
-                 + (f"  ({', '.join(f'{x:g}' for x in v['found'])})" if v["found"] else ""))
+def show_figure(v: dict) -> None:
+    lines = [f"\n  {v['name']}  (figure {v['fig']}, {v['kind']})"]
+    for t in v["texts"]:
+        lines += ["    " + x for x in _wrap(t, 108)]
+    lines.append(f"    → {len(v['found'])} of {v['total']} printed values in this text, kept as {LAYOUT[v['layout']]}; "
+                 + (f"it says “{v['mark']}”" if v["mark"] else "no word about the empty place in the list"
+                    if "|" in " ".join(v["texts"]) else "no word about the empty place"))
     emit("text", "\n".join(lines))
 
 
@@ -772,38 +635,43 @@ def _wrap(text: str, width: int) -> list[str]:
     return lines + ([cur] if cur else [])
 
 
-def figures_in_index(cli: CLI, world: dict, arms=ARMS, figs: list[str] | None = None, echo: bool = True) -> list[dict]:
+def figures_in_index(cli: CLI, world: dict, arms=CHART_ARMS, only: str = "", echo: bool = True) -> list[dict]:
     d = load_data()
-    views = []
-    for arm in arms:
-        for k, f in enumerate(d["figures"]):
-            if figs and f["id"] not in figs:
-                continue
-            docs = index_docs(cli, world["project"][arm], f["title"], echo=echo and not views)
-            want = {lib_name(n) for n in arm_files(d, arm) if f["file"] in n}
-            doc = next((x for x in docs if x["name"] in want), None)
-            if doc:
-                views.append(figure_view(d, doc))
-    return views
+    jobs = [(arm, f) for arm in arms for f in d["figures"] if only in ("", f["id"])]
+
+    def look(k: int, arm: str, f: dict) -> dict | None:
+        docs = index_docs(cli, world["project"][arm], f["title"], echo=echo and k < 2)
+        doc = next((x for x in docs if x["name"] == lib_name(f["file"] + d["arms"][arm]["suffixes"][0])), None)
+        return dict(figure_view(d, doc), arm=arm) if doc else None
+
+    with ThreadPoolExecutor(3) as pool:
+        return [v for v in pool.map(lambda j: look(j[0], *j[1]), enumerate(jobs)) if v]
 
 
 def show_index(cli: CLI, world: dict) -> dict:
     d = load_data()
-    views = figures_in_index(cli, world)
+    # A figure is described in its own pass, which can land a little after the document is reported as processed.
+    for attempt in range(8):
+        views = figures_in_index(cli, world, echo=attempt == 0)
+        if len(views) == len(CHART_ARMS) * len(d["figures"]) and all(len(" ".join(v["texts"])) > 150 for v in views):
+            break
+        if attempt == 0:
+            note("some figures are not described yet; waiting for the index to finish")
+        time.sleep(8)
+    else:
+        note("some figures still have no description after a minute; going on with what the index holds now")
     if not views:
         die("search did not return the figures yet; run again in a minute")
     for v in views:
-        show_figure(d, v)
+        show_figure(v)
     per = {}
-    for arm in ARMS:
+    for arm in CHART_ARMS:
         vs = [v for v in views if v["arm"] == arm]
-        per[arm] = dict(found=sum(len(v["found"]) for v in vs), total=sum(v["total"] for v in vs), docs=len(vs),
-                        estimated=sum(len(v["estimates"]) for v in vs))
-    emit("text", "\n  values printed on the charts that are anywhere in the index text:\n" + "\n".join(
-        f"    {d['arms'][a]['short']:<16} {per[a]['found']:>2} of {per[a]['total']}"
-        + (f"   (+ {per[a]['estimated']} estimated from bar heights, written ~)" if per[a]["estimated"] else "")
-        for a in ARMS))
-    note("this text is what MemoryRouter attaches for a figure — the checker in steps 5-7 copies it out")
+        per[arm] = dict(total=sum(v["total"] for v in vs), found=sum(len(v["found"]) for v in vs),
+                        layouts=[f"{v['fig']}: {LAYOUT[v['layout']]}" for v in vs])
+    emit("text", "\n  printed values in the index text of the two figures:\n" + "\n".join(
+        f"    {d['arms'][a]['short']:<16} {p['found']:>2} of {p['total']}  ({'; '.join(p['layouts'])})" for a, p in per.items()))
+    note("this text is what MemoryRouter attaches for a figure — the checker in steps 5-8 copies it out")
     emit("index", "", figures=views, per=per)
     return dict(figures=views, per=per)
 
@@ -817,7 +685,10 @@ def router_call(cli: CLI, args: list[str], echo: bool) -> dict | None:
         res = cli.run("router", *args, echo=echo)
     except CLIError as e:
         if e.has("402", "insufficient", "quota", "balance", "payment required"):
-            cli.router_ok = False  # type: ignore[attr-defined]
+            with LOCK:  # calls run in parallel: say it once
+                first, cli.router_ok = cli.router_ok, False  # type: ignore[attr-defined]
+            if not first:
+                return None
             note("MemoryRouter refused the call for lack of balance on this account:")
             emit("text", "    " + str(e).splitlines()[-1][:300])
             note("model replies below are skipped; the memory steps still run. Top up in the console to see the replies.")
@@ -837,7 +708,7 @@ def count(cli: CLI, prompt: int, reply: int) -> None:
 
 
 def write_body() -> Path:
-    """The request body every answer call uses. Written once, atomically: answer calls run 6 at a time, and a
+    """The request body every answer call uses. Written once, atomically: answer calls run 8 at a time, and a
     file being rewritten under a concurrent reader is read as empty."""
     path = OUT / "body.json"
     text = json.dumps({"model": MODEL, "messages": [{"role": "system", "content": load_data()["system"]}]},
@@ -856,7 +727,7 @@ def answer(cli: CLI, q: dict, boundary: str, echo: bool = False) -> dict:
     res = router_call(cli, ["chat", q["say"], "--model", MODEL, "--max-tokens", "200", "--temperature", "0",
                             "--body", str(write_body().relative_to(HERE)), "--boundary", boundary], echo)
     if not res:
-        return dict(q=q["id"], reply="", prompt_tokens=0, verdict=None, bad=[], said=[])
+        return dict(q=q["id"], reply="", prompt_tokens=0, verdict=None, bad=[], why=[])
     u = res.get("usage") or {}
     text = (res["choices"][0]["message"]["content"] or "").strip()
     count(cli, u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
@@ -877,7 +748,7 @@ def check(cli: CLI, q: dict, boundary: str, echo: bool = False) -> dict:
     return read_attached(text, u.get("input_tokens", 0))
 
 
-LABEL = re.compile(r"\((" + re.escape(PREFIX) + r"-[^()\n]+?\.(?:png|pdf))(?: / [^()\n]+)?\)")
+LABEL = re.compile(r"\((" + re.escape(PREFIX) + r"-[^()\n]+?\.(?:png|csv))(?: / [^()\n]+)?\)")
 
 
 def read_attached(text: str, tokens: int = 0) -> dict:
@@ -894,23 +765,31 @@ def read_attached(text: str, tokens: int = 0) -> dict:
         return dict(readable=False, entries=[], declined=True, raw=raw, tokens=tokens)
     marks = list(LABEL.finditer(block))
     entries = []
+    if not marks and block.strip():
+        # The checker sometimes copies the entries without their "(file)" labels: attribute the copy by the figure's title.
+        for f in d["figures"]:
+            if f["title"].split(":")[0].split(",")[0] in block:
+                entries.append(dict(file="", fig=f["id"], short=f"figure {f['id']} (copied without its file label)",
+                                    text=block.strip()[:1500], found=[f"{v:g}" for v in values_in(f, block)]))
+        return dict(readable=True, entries=entries, declined=False, raw=raw, tokens=tokens)
     for k, m in enumerate(marks):
         body = block[m.end(): marks[k + 1].start() if k + 1 < len(marks) else len(block)]
-        body = re.sub(r"\n-\s*$", "", body.strip())
-        name = m.group(1)
-        entries.append(dict(file=name, short=short_file(d, name), text=body[:1500],
-                            found=[f"{v:g}" for v in values_in(fig_of(d, name), body)]))
+        # Entries start with "- "; one without a file label (a note from the caller's own memory, which MemoryRouter can
+        # attach as well) is not part of this figure.
+        body = re.split(r"\n-(?:\s|$)", body.strip())[0].strip()
+        f = fig_in_name(d, m.group(1))
+        entries.append(dict(file=m.group(1), fig=f["id"] if f else "", short=short_file(d, m.group(1)), text=body[:1500],
+                            found=[f"{v:g}" for v in values_in(f, body)] if f else []))
     return dict(readable=True, entries=entries, declined=False, raw=raw, tokens=tokens)
 
 
 def merged(entries: list[dict]) -> list[dict]:
-    """One line per attached file (a figure can arrive as several entries: summary, figure text, page text)."""
+    """One line per attached file (a figure can arrive as several entries: its title and its description)."""
     d = load_data()
     out: dict[str, dict] = {}
     for e in entries:
-        fig = fig_of(d, e["file"])
-        m = out.setdefault(e["file"], dict(file=e["file"], short=e["short"], found=[], n=0,
-                                           total=len(values_of(fig)) if fig else 0))
+        m = out.setdefault(e["file"] or e["short"], dict(file=e["file"], fig=e["fig"], short=e["short"], found=[], n=0,
+                                                         total=len(printed(figure(d, e["fig"]))) if e["fig"] else 0))
         m["n"] += 1
         m["found"] += [f for f in e["found"] if f not in m["found"]]
     return list(out.values())
@@ -921,8 +800,11 @@ def attached_state(checks: list[dict]) -> str:
     if c:
         if not c["entries"]:
             return "nothing attached"
-        return "attached " + ", ".join(f"{m['short']} ({len(m['found'])}/{m['total']} values)" for m in merged(c["entries"]))
+        return "attached " + "; ".join(f"{m['short']} ({len(m['found'])}/{m['total']} values)" for m in merged(c["entries"]))
     return "declined to copy (wrote NONE)" if any(c.get("declined") for c in checks) else "unreadable"
+
+
+WHY = {"moved": "a number printed over another bar", "zero": "0% for the empty place", "invented": "a number that is nowhere on the figure"}
 
 
 def worst(answers: list[dict]) -> dict:
@@ -934,26 +816,32 @@ def ask_all(cli: CLI, world: dict, arm: str) -> list[dict]:
     d = load_data()
     boundary = world["boundary"][arm]
     rows = []
-    for n, q in enumerate(d["questions"]):
+    # Every call is submitted up front, 8 at a time; results are shown question by question.
+    pool = ThreadPoolExecutor(8)
+    jobs = [([pool.submit(answer, cli, q, boundary, n == 0 and k == 0) for k in range(RUNS)],
+             [pool.submit(check, cli, q, boundary, n == 0 and k == 0) for k in range(CHECKS)])
+            for n, q in enumerate(d["questions"])]
+    pool.shutdown(wait=False)
+    for q, (futs, chk) in zip(d["questions"], jobs):
+        answers = [f.result() for f in futs]
+        checks = [f.result() for f in chk]
         emit("text", f"\n  {q['id']}  {q['say']}\n      survey data: {truth_text(d, q)}")
-        first = answer(cli, q, boundary, echo=n == 0)
-        with ThreadPoolExecutor(6) as pool:
-            more = [pool.submit(answer, cli, q, boundary) for _ in range(RUNS - 1)]
-            checks = [pool.submit(check, cli, q, boundary, n == 0 and k == 0) for k in range(CHECKS)]
-            answers = [first] + [f.result() for f in more]
-            checks = [f.result() for f in checks]
         if not cli.router_ok:  # type: ignore[attr-defined]
             return rows
         state = attached_state(checks)
         emit("text", f"      checker: {state}")
         pick = worst(answers)
         emit("text", f"      answers {' '.join(MARK[a['verdict']] for a in answers)}   "
-                     + "e.g. “" + " ".join(pick["reply"].split())[:150] + "”")
+                     + "e.g. “" + " ".join(pick["reply"].split())[:200] + "”")
+        if pick["bad"]:
+            emit("text", f"      what is wrong: {'; '.join(pick['bad'])}"
+                         + (f"  ({', '.join(WHY[w] for w in pick['why'])})" if pick["why"] else ""))
         rows.append(dict(q=q["id"], arm=arm, answers=answers, checks=checks))
         c = next((c for c in checks if c["readable"]), None)
         emit("asked", "", q=q["id"], arm=arm, say=q["say"], qkind=q["kind"], truth=truth_text(d, q), attached=state,
              entries=merged(c["entries"]) if c else [], declined=any(x.get("declined") for x in checks),
-             answers=[dict(verdict=a["verdict"], reply=a["reply"], tokens=a["prompt_tokens"], bad=a["bad"])
+             answers=[dict(verdict=a["verdict"], reply=a["reply"], tokens=a["prompt_tokens"],
+                           bad=a["bad"], why=[WHY[w] for w in a["why"]])
                       for a in answers])
     return rows
 
@@ -961,30 +849,48 @@ def ask_all(cli: CLI, world: dict, arm: str) -> list[dict]:
 def tally(rows: list[dict]) -> dict:
     ans = [a for r in rows for a in r["answers"] if a["verdict"]]
     out = {k: sum(a["verdict"] == k for a in ans) for k in ("right", "wrong", "partial", "none")}
+    for w in WHY:
+        out[w] = sum(w in a["why"] for a in ans)
     out["answers"] = len(ans)
     chk = [c for r in rows for c in r["checks"]]
     d = load_data()
-    asked_values = 0
+    whole = 0
     for r in rows:
         q = next(x for x in d["questions"] if x["id"] == r["q"])
-        need = {f"{v:g}" for v in truth_of(d, q)["values"]}
+        need = {f"{v:g}" for v in printed(figure(d, q["fig"]))}
         for c in r["checks"]:
-            have = {f for e in c["entries"] for f in e["found"]} if c["readable"] else set()
-            asked_values += c["readable"] and need <= have
-    out["checks"] = dict(readable=sum(c["readable"] for c in chk), declined=sum(bool(c.get("declined")) for c in chk),
-                         asked_values=asked_values)
+            have = {f for e in c["entries"] if e["fig"] == q["fig"] for f in e["found"]} if c["readable"] else set()
+            whole += need <= have
+    out["checks"] = dict(readable=sum(c["readable"] for c in chk), declined=sum(bool(c.get("declined")) for c in chk), whole=whole)
     return out
 
 
 def tally_line(t: dict) -> str:
     c = t["checks"]
-    return (f"{t['right']}/{t['answers']} right · {t['wrong']} wrong · {t['partial']} incomplete · "
-            f"{t['none']} no figure  ·  checker: the asked figures were in what was attached {c['asked_values']}/"
-            f"{c['readable']}" + (f" ({c['declined']} declined to copy)" if c["declined"] else ""))
+    return (f"{t['right']}/{t['answers']} right · {t['wrong']} wrong · {t['partial']} incomplete · {t['none']} no figure  ·  "
+            f"checker: every value of the asked figure was attached {c['whole']}/{c['readable']}"
+            + (f" ({c['declined']} declined to copy)" if c["declined"] else ""))
+
+
+def by_layout(d: dict, rows: list[dict], views: list[dict], arm: str) -> dict:
+    """An arm's answers, split by how the index kept the figure the question is about: [right, answers]."""
+    out: dict[str, list[int]] = {}
+    kept = {v["fig"]: v["layout"] for v in views if v["arm"] == arm}
+    for r in rows:
+        if r["arm"] == arm:
+            q = next(x for x in d["questions"] if x["id"] == r["q"])
+            t = out.setdefault(kept.get(q["fig"], "none"), [0, 0])
+            t[0] += sum(a["verdict"] == "right" for a in r["answers"])
+            t[1] += len(r["answers"])
+    return out
+
+
+def layout_line(split: dict) -> str:
+    return "; ".join(f"kept as {LAYOUT[k]}: {a}/{n} right" for k, (a, n) in split.items())
 
 
 def instead(rows: list[dict]) -> list[str]:
-    """What the assistant said instead of the right answer: one line per distinct reply, most severe first."""
+    """What the assistant said instead of the right answer: one line per distinct reply, wrong figures first."""
     order = ["wrong", "partial", "none"]
     seen, found = set(), []
     for r in rows:
@@ -1001,7 +907,7 @@ def instead(rows: list[dict]) -> list[str]:
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 8
+TOTAL = 9
 LOCK = threading.Lock()
 
 
@@ -1012,15 +918,15 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     banner(2, TOTAL, "Set up — a project for each way of keeping the figures, a boundary over each")
     world = setup(cli)
 
-    banner(3, TOTAL, "What the team keeps — two survey figures: as PNGs, the same PNGs in a PDF, unlabelled in a PDF")
+    banner(3, TOTAL, "What the team keeps — two survey figures, one bar missing in each, stored four ways")
     store(cli, world)
 
-    banner(4, TOTAL, "The figures in the index — what MemoryLake keeps from each file")
+    banner(4, TOTAL, "The figures in the index — what MemoryLake keeps from a picture")
     index = show_index(cli, world)
 
     rows: list[dict] = []
     tallies = {}
-    for step, arm in zip((5, 6, 7), ARMS):
+    for step, arm in zip((5, 6, 7, 8), ARMS):
         banner(step, TOTAL, f"Ask through MemoryRouter — {d['arms'][arm]['label']}")
         note(f"`router chat --boundary` ({MODEL}, temperature 0), each question {RUNS}×; "
              f"a checker call ({CHECK_MODEL}) copies out what it was given")
@@ -1030,15 +936,20 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
             break
         tallies[arm] = tally(got)
         emit("text", f"\n    {d['arms'][arm]['short']}: {tally_line(tallies[arm])}")
+        if arm in ("published", "marked"):
+            tallies[arm]["layouts"] = layout_line(by_layout(d, got, index["figures"], arm))
+            emit("text", f"    {tallies[arm]['layouts']}")
         emit("tally", "", arm=arm, **tallies[arm])
 
-    banner(8, TOTAL, "Scoreboard")
+    banner(9, TOTAL, "Scoreboard")
     for arm in ARMS:
-        p = index["per"][arm]
-        line = f"  {d['arms'][arm]['short']:<16} in the index: {p['found']:>2}/{p['total']} values"
         if arm in tallies:
-            line += f"  ·  {tally_line(tallies[arm])}"
-        emit("text", line)
+            emit("text", f"  {d['arms'][arm]['short']:<16} {tally_line(tallies[arm])}")
+    for arm in ARMS:
+        t = tallies.get(arm)
+        if t and t["wrong"]:
+            emit("text", f"  wrong answers, {d['arms'][arm]['short']}: "
+                         + ", ".join(f"{t[w]} with {WHY[w]}" for w in WHY if t[w]))
     said = instead(rows)
     if said:
         emit("text", "\n  what the assistant said instead of the right answer (✗ wrong · ◐ incomplete · · no figure):\n"
@@ -1052,27 +963,29 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
                  f"tokens, billed to your MemoryLake balance.\n"
                  f"  Every answer and checker reading: {(OUT / 'report.json').relative_to(HERE)}")
     emit("summary", "", tokens=tok, router=cli.router_ok, seconds=summary["seconds"], tallies=tallies,  # type: ignore[attr-defined]
-         index=index["per"], instead=said[:10])
+         index=index["per"], why=WHY, instead=said[:10])
     return summary
 
 
 # --------------------------------------------------------------------------- read-only subcommands
 
 def show_one(cli: CLI, fid: str) -> dict:
-    """One figure as the index holds it in each of the three projects, next to the survey data."""
+    """One figure as the index holds it — as published, gap marked, one row per bar — next to the survey data."""
     d = load_data()
-    f = figure(d, fid)
+    fig = figure(d, fid)
     world = load_world(cli)
-    views = figures_in_index(cli, world, figs=[f["id"]])
-    emit("text", f"\n  figure {f['id']} — {f['title']}\n  the survey data (printed on every bar of the labelled chart): "
-         + ", ".join(f"{c} " + "/".join(f"{v:g}" for v in vs) for c, vs in f["values"].items()))
+    views = figures_in_index(cli, world, only=fig["id"])
+    many = len(fig["series"]) > 1
+    data = [(n + (f", {fig['series'][s]}" if many else ""), fig["gap"]["mark"] if v is None else f"{v:g}")
+            for n, vals in fig["values"].items() for s, v in enumerate(vals)]
+    emit("text", f"\n  figure {fig['id']} — the survey data: " + " · ".join(f"{n} {v}" for n, v in data))
     for v in views:
-        show_figure(d, v)
+        show_figure(v)
     if not views:
         emit("text", "    (search did not return this figure for this query)")
-    note("this index text is what MemoryRouter attaches for the figure; a value that is not in it does not reach the model")
-    out = dict(figure=f["id"], title=f["title"], values=f["values"], views=views)
-    emit("figure", "", **out)
+    note("this index text is what MemoryRouter attaches for the figure")
+    out = dict(fig=fig["id"], title=fig["title"], values=data, figures=views)
+    emit("run", "", **out)
     return out
 
 
@@ -1095,16 +1008,16 @@ def cleanup(cli: CLI, quiet: bool = False) -> None:
         cli.run("lib", "delete", f["item_id"], echo=not quiet and k == 0)
     if not quiet:
         note(f"deleted the boundaries, {n_proj} project(s) ({n_docs} document(s)) and {len(files)} Library file(s)")
-    for p in [*OUT.glob("*.json"), *OUT.glob("*.pdf")] if OUT.exists() else []:
+    for p in OUT.glob("*.json") if OUT.exists() else []:
         p.unlink()
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", nargs="?", default="run", choices=["run", "figure", "cleanup"],
-                    help="run = full demo (default); figure <A|B> = one figure as the index holds it in each project, "
-                         "next to the survey data; cleanup = delete everything")
-    ap.add_argument("args", nargs="*", help="for figure: A (barriers, two waves) or B (regions)")
+                    help="run = full demo (default); figure A|B = one figure as the index holds it, next to "
+                         "the survey data; cleanup = delete everything")
+    ap.add_argument("args", nargs="*", help="for figure: A or B")
     ap.add_argument("--reset", action="store_true", help="accepted for symmetry: every run starts over")
     ap.add_argument("--show-json", action="store_true", help="print the raw JSON the CLI returns")
     args = ap.parse_args()
@@ -1121,8 +1034,8 @@ def main() -> None:
         return
     if args.command == "figure":
         if not args.args:
-            die("usage: python3 demo.py figure <A|B>")
-        banner(2, 2, f"Figure {args.args[0].upper()} — the same chart in the three projects' index")
+            die("usage: python3 demo.py figure A   (or B)")
+        banner(2, 2, f"Figure {args.args[0].upper()} — in the index")
         show_one(cli, args.args[0])
         return
     run_pipeline(cli, reset=args.reset)
@@ -1142,3 +1055,4 @@ if __name__ == "__main__":
         sys.exit(e.rc or 1)
     except KeyboardInterrupt:
         sys.exit(130)
+

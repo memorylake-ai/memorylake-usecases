@@ -7,20 +7,21 @@
 
   const STEPS = [
     { n: 1, title: "Connect", sub: "API key, team, workspace", view: "connect" },
-    { n: 2, title: "Set up", sub: "three projects, three boundaries", view: "setup" },
-    { n: 3, title: "What the team keeps", sub: "two survey figures", view: "memory" },
-    { n: 4, title: "Figures in the index", sub: "what is kept from each file", view: "index" },
-    { n: 5, title: "PNG", sub: "values printed on every bar", view: "screenshots" },
-    { n: 6, title: "PNG in a PDF", sub: "the same file, wrapped", view: "pdf" },
-    { n: 7, title: "No labels, PDF", sub: "wrapped the same way", view: "unlabelled" },
-    { n: 8, title: "Scoreboard", sub: "all calls this run", view: "score" },
+    { n: 2, title: "Set up", sub: "four projects, four boundaries", view: "setup" },
+    { n: 3, title: "What the team keeps", sub: "one bar missing in each figure", view: "memory" },
+    { n: 4, title: "Figures in the index", sub: "what is kept from a picture", view: "index" },
+    { n: 5, title: "As published", sub: "a hole where the bar would be", view: "published" },
+    { n: 6, title: "Gap marked", sub: "“no data” printed in the hole", view: "marked" },
+    { n: 7, title: "One row per bar", sub: "name, wave and value together", view: "rows" },
+    { n: 8, title: "Figure + CSV", sub: "the data behind it too", view: "with-data" },
+    { n: 9, title: "Scoreboard", sub: "all calls this run", view: "score" },
   ];
   const S = {
     data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {},
     world: null, memory: null, index: null, asked: [], tallies: {}, summary: null, unavailable: null,
     lookups: [], pick: "A", termCount: 0, lastEvent: 0, caughtUp: false,
   };
-  const ARMS = ["screenshots", "pdf", "unlabelled"];
+  const ARMS = ["published", "marked", "rows", "with-data"];
   const armLabel = (a) => S.data?.arms?.[a]?.label || a;
   const armShort = (a) => S.data?.arms?.[a]?.short || a;
   const MARK = { wrong: ["✗", "bad"], partial: ["◐", "bad"], right: ["✓", "ok"], none: ["·", ""] };
@@ -29,12 +30,12 @@
     const el = $("#steps");
     el.innerHTML = STEPS.map((s) => `<button class="step ${S.view === s.view ? "active" : ""} ${S.stepStatus[s.n] || ""}" data-view="${s.view}">
         <span class="n">${S.stepStatus[s.n] === "done" ? "✓" : s.n}</span><span class="t">${s.title}<small>${s.sub}</small></span></button>`).join("")
-      + `<button class="step tool ${S.view === "figure" ? "active" : ""}" data-view="figure"><span class="n">#</span><span class="t">Figure<small>one chart, three files</small></span></button>`;
+      + `<button class="step tool ${S.view === "figure" ? "active" : ""}" data-view="figure"><span class="n">#</span><span class="t">Figure<small>either one, any time</small></span></button>`;
     el.querySelectorAll(".step").forEach((b) => b.addEventListener("click", () => { S.follow = false; show(b.dataset.view); }));
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, setup, memory, index, screenshots: () => arm("screenshots"), pdf: () => arm("pdf"), unlabelled: () => arm("unlabelled"), score, figure: figureTool }[S.view];
+    const r = { connect, setup, memory, index, published: () => arm("published"), marked: () => arm("marked"), rows: () => arm("rows"), "with-data": () => arm("with-data"), score, figure }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
   const empty = (h) => `<h1>${h}</h1><div class="empty">Run the demo first.</div>`;
@@ -42,16 +43,15 @@
   const unavailable = () => S.unavailable ? `<div class="card"><span class="pill err">MemoryRouter unavailable</span><p class="muted small">${esc(S.unavailable)}</p></div>` : "";
   const running = () => S.st.status === "running";
   const mark = (v) => { const m = MARK[v] || ["–", ""]; return `<span class="mark ${m[1]}">${m[0]}</span>`; };
-  const entry = (e) => `<span class="${e.found.length < e.total ? "bad" : ""}">${esc(e.short)} — ${e.found.length}/${e.total} values${e.found.length && e.found.length < e.total ? ` (${esc(e.found.join(", "))})` : ""}</span>`;
+  const entry = (e) => `<span class="${e.file.endsWith(".png") ? (e.found.length ? "" : "bad") : ""}">${esc(e.short)} — ${e.found.length}/${e.total} values${e.found.length ? ` (${esc(e.found.join(", "))})` : ""}</span>`;
   const armLine = (t) => t ? `${t.right}/${t.answers} right · ${t.wrong} wrong · ${t.partial} incomplete · ${t.none} no figure` : "";
-  const chkLine = (t) => t ? `checker: the asked figures were in what MemoryRouter attached ${t.checks.asked_values}/${t.checks.readable}${t.checks.declined ? ` (${t.checks.declined} declined to copy)` : ""}` : "";
-  const figCard = (v) => `<div class="card ${v.found.length === v.total ? "" : "warnc"}"><h3 style="margin-top:0">figure ${esc(v.fig)} · ${esc(armShort(v.arm))} <span class="mono small muted">${esc(v.source_type)}</span> <span class="pill ${v.found.length === v.total ? "ok" : "err"}">${v.found.length} of ${v.total} values</span></h3>
-      <p class="small"><b>document summary</b> ${esc(v.summary || "(none)")}</p>
-      ${v.figure_items ? `<p class="small"><b>figure item, text read off the chart</b></p><pre class="mono small wrap figtext">${esc(v.figure_text || "(empty)")}</pre>` : ""}
-      ${v.figure_summary && v.figure_summary !== v.summary ? `<p class="small"><b>figure item, summary</b> ${esc(v.figure_summary)}</p>` : ""}
-      ${(v.estimates || []).length ? `<p class="small bad"><b>${v.estimates.length} values estimated from the bar heights</b> (written ~), none printed on the chart — e.g. ${esc(v.estimates.slice().sort((x, y) => Math.abs(y.est - y.actual) - Math.abs(x.est - x.actual))[0].cat)} ~${v.estimates.slice().sort((x, y) => Math.abs(y.est - y.actual) - Math.abs(x.est - x.actual))[0].est} (survey: ${v.estimates.slice().sort((x, y) => Math.abs(y.est - y.actual) - Math.abs(x.est - x.actual))[0].actual})</p>` : ""}
-      ${(v.page || []).map((t) => `<p class="small"><b>text on the page</b> <code>${esc(t)}</code></p>`).join("")}
-      ${v.found.length && v.found.length < v.total ? `<p class="small muted">values in this text: ${esc(v.found.join(", "))}</p>` : ""}</div>`;
+  const chkLine = (t) => t ? `checker: every value of the asked figure was attached ${t.checks.whole}/${t.checks.readable}${t.checks.declined ? ` (${t.checks.declined} declined to copy)` : ""}` : "";
+  const figCard = (v) => `<div class="card ${v.layout === "together" ? "" : "warnc"}"><h3 style="margin-top:0">Figure ${esc(v.fig)} · ${esc(v.kind)} <span class="pill ${v.found.length === v.total ? "ok" : "err"}">${v.found.length} of ${v.total} values</span></h3>
+      <img class="chartimg" src="/data/${esc(v.file)}" alt="figure ${esc(v.fig)}, ${esc(v.kind)}">
+      ${(v.texts || []).map((t) => `<p class="small mono figtext">${esc(t)}</p>`).join("")}
+      <p class="small ${v.layout === "together" ? "" : "bad"}"><b>kept as:</b> ${esc(S.data?.layouts?.[v.layout] || v.layout)}</p>
+      <p class="small ${v.mark ? "" : "bad"}">${v.mark ? `the text says “${esc(v.mark)}”` : "the list shows no empty place"}</p></div>`;
+  const gapOf = (f) => { for (const [n, vals] of Object.entries(f.values)) { const s = vals.indexOf(null); if (s >= 0) return f.series.length > 1 ? `${n}, ${f.series[s]}` : n; } return ""; };
 
   function connect() {
     const st = S.st;
@@ -59,7 +59,7 @@
       <div class="card"><div class="row spread"><h2 style="margin:0">Connected</h2><span class="pill ok">● live</span></div>
         <dl class="kv" style="margin-top:12px"><dt>Team</dt><dd>${esc(st.team?.name)} <span class="muted">(${esc(st.team?.role)})</span></dd>
           <dt>Workspace</dt><dd>${esc(st.workspace?.name)} <span class="mono muted">${esc(st.workspace?.id)}</span></dd>
-          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.project?.pdf)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
+          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.project?.published)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${running() ? "disabled" : ""}>${S.world ? "Run again" : "Run the demo"}</button>
           <span class="muted small">about 5 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "mlu-rfm")}-</code></span></div></div>` : `
       <form class="card" id="connect-form">
@@ -70,24 +70,24 @@
         <label for="workspace">Workspace id <span class="faint">(optional)</span></label><input id="workspace" placeholder="ws-…">
         <div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="btn-connect">Connect</button>
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
-    return `<h1>Same chart, two file types. Only one of them gives MemoryRouter the numbers.</h1>
-      <p class="lead">The energy research team at the Fernhill Institute (fictional) keeps its heat-pump survey results as bar charts with the value printed on every bar, and saves
-      them into shared memory so every researcher's assistant can answer from them. The assistant runs on MemoryRouter: every question is an ordinary model call with
-      <code>--boundary</code> added. This demo stores the same two charts three ways — as PNG screenshots, as the same PNG files wrapped in a one-page PDF, and unlabelled in a PDF —
-      asks six questions through each boundary and grades every answer against the survey data. It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
+    return `<h1>One bar is missing. The numbers after it move over.</h1>
+      <p class="lead">The Fernhill Institute (fictional) keeps two heat-pump survey figures in MemoryLake, the value printed on every bar, and asks a research assistant that runs on
+      MemoryRouter: every question is an ordinary model call with <code>--boundary</code> added. One bar is missing in each figure: a barrier not asked about in Wave 1, a region with too few answers.
+      An image is indexed as a sentence or two plus the text printed on it, in one flat list, and a hole is not text. This demo asks six questions through four boundaries — the figures as published,
+      with the empty place marked, as one row per bar, and with the data behind them — and grades every answer against the survey data. It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
           <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one.</li>
           <li><b>CLI v20261015 or later</b> — <code>memorylake router</code> is new in that release.</li>
-          <li><b>Router calls are billed</b> to your MemoryLake balance: 72 calls per run (gpt-4o-mini answers, claude-haiku-4-5 checker).</li></ol>
+          <li><b>Router calls are billed</b> to your MemoryLake balance: 96 calls per run (gpt-4o-mini answers, claude-haiku-4-5 checker).</li></ol>
           <p class="muted small" style="margin-bottom:0">Use case page: <a href="https://www.memorylake.ai/en/usecase/ai-memory-for-research-teams" target="_blank" rel="noopener">memorylake.ai › AI memory for research teams</a>
           · Source: <a href="https://github.com/memorylake-ai/memorylake-usecases" target="_blank" rel="noopener">memorylake-usecases</a></p></div></div>`;
   }
 
   function setup() {
     const w = S.world;
-    return `<h1>Three projects, three boundaries</h1>
-      <p class="lead">The same two survey figures, kept three ways, one project each, one boundary over each. The assistant never assembles memory itself; MemoryRouter picks what to
+    return `<h1>Four projects, four boundaries</h1>
+      <p class="lead">The same two figures, kept four ways, one project each, one boundary over each. The assistant never assembles memory itself; MemoryRouter picks what to
       attach, call by call.</p>
       <div class="grid2"><div class="card"><dl class="kv">${ARMS.map((a) => `<dt>${esc(armLabel(a))}</dt><dd class="mono small">${esc(w?.project?.[a] || "pending")}<br><b>${esc(w?.boundary?.[a] || "pending")}</b></dd>`).join("")}</dl></div>
         <div class="card"><h3 style="margin-top:0">The team's questions</h3>
@@ -96,35 +96,27 @@
 
   function memory() {
     if (!S.memory) return running() ? waiting("What the team keeps") : empty("What the team keeps");
-    const d = S.data || {};
-    const figs = d.figures || [];
-    const w = S.memory.wrapped || [];
-    return `<h1>${esc(d.study)} — two result figures</h1>
-      <p class="lead">Every bar has its value printed on it. The team saves the charts as PNG screenshots (project “${esc(armShort("screenshots"))}”). Project “${esc(armShort("pdf"))}” holds
-      the very same PNG files, each wrapped in a one-page PDF by <code>wrap_png_as_pdf()</code> in demo.py — the image bytes go in unchanged, no redraw, no text layer. Project
-      “${esc(armShort("unlabelled"))}” holds the charts without printed values, wrapped the same way. All go through <code>lib upload</code> + <code>proj doc import --wait</code>.</p>
-      <div class="grid2">${figs.map((f) => `<div class="card"><h3 style="margin-top:0">figure ${esc(f.id)}</h3><img class="chartimg" src="/data/${esc(f.file)}.png" alt="${esc(f.title)}"></div>`).join("")}</div>
-      <div class="card"><table class="lint plain"><thead><tr><th>PNG</th><th>bytes</th><th>wrapped PDF</th><th>bytes</th></tr></thead><tbody>
-        ${w.map((m) => `<tr><td class="mono">${esc(m.png)}</td><td>${fmt(m.png_bytes)}</td><td class="mono">${esc(m.pdf)}</td><td>${fmt(m.pdf_bytes)}</td></tr>`).join("")}
-      </tbody></table><p class="muted small">A PDF wrapper adds under a kilobyte: the PNG's compressed image data is the PDF's image stream.</p></div>
-      <div class="card"><table class="lint plain"><thead><tr><th>figure A</th>${(figs[0]?.series || []).map((x) => `<th>${esc(x)} (%)</th>`).join("")}<th></th><th>figure B</th><th>${esc(figs[1]?.series?.[0] || "")} (%)</th></tr></thead><tbody>
-        ${Array.from({ length: Math.max(Object.keys(figs[0]?.values || {}).length, Object.keys(figs[1]?.values || {}).length) }, (_, i) => {
-          const a = Object.entries(figs[0]?.values || {})[i], b = Object.entries(figs[1]?.values || {})[i];
-          return `<tr><td>${a ? esc(a[0]) : ""}</td>${(figs[0]?.series || []).map((_, k) => `<td>${a ? a[1][k] : ""}</td>`).join("")}<td></td><td>${b ? esc(b[0]) : ""}</td><td>${b ? b[1][0] : ""}</td></tr>`;
-        }).join("")}
-      </tbody></table><p class="muted small">The survey data — exactly what is printed on the bars. Every value is different, so a number in an answer names exactly one bar.</p></div>`;
+    const d = S.data || {}, figs = d.figures || [];
+    return `<h1>Two survey figures, one bar missing in each</h1>
+      <p class="lead">Project “${esc(armShort("published"))}” holds the figures the way they were published. “${esc(armShort("marked"))}” holds the same figures with a word printed in the empty place,
+      “${esc(armShort("rows"))}” the same data redrawn with name, wave and value in one label, “${esc(armShort("with-data"))}” the published figures plus their CSV.
+      All go through <code>lib upload</code> + <code>proj doc import --wait</code>.</p>
+      <div class="grid2">${figs.map((f) => `<div class="card"><h3 style="margin-top:0">Figure ${esc(f.id)}</h3><img class="chartimg" src="/data/${esc(f.file)}.png" alt="figure ${esc(f.id)} as published">
+        <p class="small bad">no bar for ${esc(gapOf(f))}: ${esc(f.gap.why)}</p>
+        <p class="small muted">gap marked “${esc(f.gap.mark)}”:</p><img class="chartimg" src="/data/${esc(f.file)}-marked.png" alt="gap marked">
+        <p class="small muted">one row per bar:</p><img class="chartimg" src="/data/${esc(f.file)}-rows.png" alt="one row per bar">
+        <p class="small muted">the CSV:</p><pre class="mono small wrap">${esc((S.memory.csv?.[f.id] || []).join("\n"))}</pre></div>`).join("")}</div>`;
   }
 
   function index() {
-    const h = "The figures in the index — what MemoryLake keeps from each file";
+    const h = "The figures in the index — what MemoryLake keeps from a picture";
     if (!S.index) return running() ? waiting(h) : empty(h);
-    const f = S.index.figures || [];
-    const per = S.index.per || {};
+    const c = S.index.figures || [], per = S.index.per || {};
     return `<h1>${h}</h1>
-      <p class="lead"><code>search --types document</code> returns, for each file, everything the index holds: the document summary, the figure item's text and summary, and the
-      text on the page. This text is what MemoryRouter attaches for a figure. Values printed on the charts that are anywhere in it:
-      ${ARMS.map((a) => `<b>${esc(armShort(a))}</b> ${per[a]?.found ?? "–"} of ${per[a]?.total ?? "–"}`).join(" · ")}.</p>
-      ${ARMS.map((a) => `<h2>${esc(armLabel(a))}</h2><div class="grid2">${f.filter((v) => v.arm === a).map(figCard).join("")}</div>`).join("")}`;
+      <p class="lead"><code>search --types document</code> returns, for each figure, everything the index holds: a sentence or two about it, then the text printed on it as one flat list. This is
+      what MemoryRouter attaches for a figure. Printed values in it, and how the list keeps them:
+      ${Object.keys(per).map((a) => `<b>${esc(armShort(a))}</b> ${per[a].found} of ${per[a].total} (${esc(per[a].layouts.join("; "))})`).join(" · ")}.</p>
+      <div class="grid2">${c.map(figCard).join("")}</div>`;
   }
 
   function arm(name) {
@@ -142,33 +134,33 @@
           <div class="small">survey data: <b>${esc(r.truth)}</b></div>
           <div class="small">checker: ${r.entries?.length ? r.entries.map(entry).join(" · ") : `<code>${esc(r.attached || "—")}</code>`}</div>
           <div class="row" style="margin-top:6px"><span>answers</span> ${r.answers.map((a) => mark(a.verdict)).join(" ")}</div>
-          ${pick ? `<div class="chat"><div class="msg bot ${pick.verdict === "wrong" || pick.verdict === "partial" ? "wrong" : ""}"><span class="who">answer ${mark(pick.verdict)}</span>${esc(pick.reply)}</div></div>` : ""}</div>`;
+          ${pick ? `<div class="chat"><div class="msg bot ${["wrong", "partial"].includes(pick.verdict) ? "wrong" : ""}"><span class="who">answer ${mark(pick.verdict)}</span>${esc(pick.reply)}</div></div>${pick.bad?.length ? `<p class="small bad">what is wrong: ${esc(pick.bad.join("; "))}${pick.why?.length ? ` (${esc(pick.why.join(", "))})` : ""}</p>` : ""}` : ""}</div>`;
       }).join("")}
-      ${t ? `<div class="card hl small">${armLine(t)}<br>${chkLine(t)}</div>` : ""}`;
+      ${t ? `<div class="card hl small">${armLine(t)}${t.layouts ? `<br>${esc(t.layouts)}` : ""}<br>${chkLine(t)}</div>` : ""}`;
   }
 
   function score() {
     const h = "Scoreboard";
     if (!S.summary) return running() ? waiting(h) : empty(h);
-    const t = S.summary.tallies || {}, per = S.summary.index || {};
+    const t = S.summary.tallies || {};
     return `<h1>${h}</h1>
-      <div class="card"><table class="lint plain"><thead><tr><th>boundary</th><th>values in the index</th><th>right</th><th>wrong</th><th>incomplete</th><th>no figure</th><th>asked figures attached</th></tr></thead><tbody>
-        ${ARMS.map((k) => `<tr><td><b>${esc(armLabel(k))}</b></td><td>${per[k] ? `${per[k].found}/${per[k].total}` : "–"}</td>${t[k] ? `<td>${t[k].right}/${t[k].answers}</td><td>${t[k].wrong}</td><td>${t[k].partial}</td><td>${t[k].none}</td><td>${t[k].checks.asked_values}/${t[k].checks.readable}</td>` : "<td>–</td><td></td><td></td><td></td><td></td>"}</tr>`).join("")}
+      <div class="card"><table class="lint plain"><thead><tr><th>boundary</th><th>right</th><th>wrong</th><th>incomplete</th><th>no figure</th><th>asked figure attached with every value</th></tr></thead><tbody>
+        ${ARMS.filter((k) => t[k]).map((k) => `<tr><td><b>${esc(armLabel(k))}</b></td><td>${t[k].right}/${t[k].answers}</td><td>${t[k].wrong}${t[k].wrong ? `<br><span class="small muted">${Object.entries(S.summary.why || {}).filter(([w]) => t[k][w]).map(([w, x]) => `${t[k][w]} with ${esc(x)}`).join("<br>")}</span>` : ""}</td><td>${t[k].partial}</td><td>${t[k].none}</td><td>${t[k].checks.whole}/${t[k].checks.readable}</td></tr>`).join("")}
       </tbody></table></div>
       ${(S.summary.instead || []).length ? `<div class="card"><h3 style="margin-top:0">What the assistant said instead of the right answer</h3><pre class="mono small wrap">${esc(S.summary.instead.map((x) => x.trim()).join("\n"))}</pre></div>` : ""}
       <p class="muted small">${S.summary.tokens.calls} MemoryRouter calls this run: ${fmt(S.summary.tokens.prompt)} prompt + ${fmt(S.summary.tokens.completion)} reply tokens, billed to your MemoryLake balance.
-      What MemoryRouter attaches, and what a summary says, vary from run to run; the README reports totals over all runs.</p>`;
+      What MemoryRouter attaches, and how the index lists a figure, vary from run to run; the README reports totals over all runs.</p>`;
   }
 
-  function figureTool() {
+  function figure() {
     const ready = !!S.world, figs = S.data?.figures || [];
     const last = S.lookups[S.lookups.length - 1];
     return `<h1>Figure</h1>
-      <p class="lead">One survey figure as the index holds it in each of the three projects — PNG, PNG in a PDF, unlabelled in a PDF — next to the survey data. Read-only: searches, no model call.</p>
-      <div class="card"><div class="row">${figs.map((f) => `<button class="chip ${S.pick === f.id ? "on" : ""}" data-pick="${esc(f.id)}">figure ${esc(f.id)}</button>`).join(" ")}</div>
+      <p class="lead">Either figure as the index holds it — as published, gap marked, one row per bar — next to the survey data. Read-only: searches, no model call.</p>
+      <div class="card"><div class="row">${figs.map((f) => `<button class="chip ${S.pick === f.id ? "on" : ""}" data-pick="${esc(f.id)}">Figure ${esc(f.id)}</button>`).join(" ")}</div>
         <div class="row" style="margin-top:10px"><button class="btn primary" data-act="figure" ${ready && !running() ? "" : "disabled"}>Look up</button>${ready ? "" : '<span class="muted small">Run the demo first.</span>'}</div></div>
-        ${last ? `<div class="card"><h3 style="margin-top:0">figure ${esc(last.figure)} — ${esc(last.title)}</h3><p class="small mono">${Object.entries(last.values).map(([c, v]) => `${esc(c)} ${v.join(" / ")}`).join(" · ")}</p></div>
-          <div class="grid2">${(last.views || []).map(figCard).join("")}</div>` : ""}`;
+        ${last ? `<div class="card"><h3 style="margin-top:0">Figure ${esc(last.fig)} — the survey data</h3><p class="small mono">${last.values.map(([n, v]) => `${esc(n)} ${esc(v)}`).join(" · ")}</p></div>
+          <div class="grid2">${(last.figures || []).map(figCard).join("")}</div>` : ""}`;
   }
 
   function bindStage() {
@@ -208,7 +200,7 @@
   }
   $("#btn-run").addEventListener("click", () => runDemo());
   $("#btn-cleanup").addEventListener("click", async () => {
-    if (!confirm("Delete the demo's boundaries, the three projects and the 6 files?")) return;
+    if (!confirm("Delete the demo's boundaries, the four projects and the 8 files?")) return;
     banner(""); const r = await api("/api/cleanup", {}); if (r) { S.st = r; setConn(); }
   });
 
@@ -242,14 +234,14 @@
     else if (k === "router_unavailable") S.unavailable = d.reason;
     else if (k === "done") {
       finishRunning("done"); term("dim", `── ${d.job} finished`); S.st.status = "done"; setConn();
-      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the boundaries, the three projects and the 6 files are gone from your account.", true); }
-      else if (S.caughtUp) banner("Done. Try Figure: one chart as the index holds it in each of the three projects.", true);
+      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the boundaries, the four projects and the 8 files are gone from your account.", true); }
+      else if (S.caughtUp) banner("Done. Try Figure: either figure as the index holds it.", true);
       if (S.caughtUp) refreshState();
     } else if (k === "error") { if (!d.job) return; finishRunning("error"); term("error", ev.text); if (S.caughtUp) banner(ev.text); S.st.status = "error"; setConn(); refreshState(); }
     if (S.caughtUp && !["cmd", "progress", "json", "text"].includes(k)) { renderSteps(); renderStage(); }
   }
   async function refreshState() { try { S.st = await (await fetch("/api/state")).json(); setConn(); } catch { /* ignore */ } }
-  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "memory", "index", "asked", "tally", "summary", "router_unavailable", "figure", "done", "error"];
+  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "memory", "index", "asked", "tally", "summary", "router_unavailable", "run", "done", "error"];
   function subscribe() {
     const es = new EventSource(`/api/stream?since=${S.lastEvent}`);
     KINDS.forEach((kind) => es.addEventListener(kind, (e) => { if (e.data) onEvent(JSON.parse(e.data)); }));
