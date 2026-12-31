@@ -4,6 +4,9 @@ A runnable version of the MemoryLake use case
 [*Give Background Agent Workers Memory That Survives Every Process Boundary*](https://www.memorylake.ai/en/usecase/memory-for-background-agent-workers),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
+**Watch it run:** [CLI, 5:39](https://github.com/memorylake-ai/memorylake-usecases/releases/download/halt-point-memory-v2/halt-point-memory-cli-demo.mp4) · [Web, 7:02](https://github.com/memorylake-ai/memorylake-usecases/releases/download/halt-point-memory-v2/halt-point-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/halt-point-memory-v2); GitHub serves them as downloads).
+
 **The problem.** A background worker does the same steps every night and writes a run journal into memory, so that a new
 process can pick up where a crashed one stopped. Tonight it dies inside step 4. Steps 5 to 7 never started, so the
 journal has no entry for them. That is the correct record, but a lookup cannot find an entry that is not there. What it
@@ -28,22 +31,22 @@ prompt always says which run crashed. The same journal is read four ways:
 - **D, one project, the app reads this run's entries.** `fact list --query "Run journal B-1016:"` returns all of them;
   the app puts them in the prompt, plus one line for every step that has no entry.
 
-Totals over 3 runs, four replies per step and run:
+Totals over 5 runs, four replies per step and run:
 
 | | A one project | B run named | C own project | D app reads |
 |---|---|---|---|---|
-| steps 1–3, completed: “Yes” | 36 / 36 | 36 / 36 | 36 / 36 | 36 / 36 |
-| step 4, in doubt: “Unknown” | 0 / 12 | 0 / 12 | 12 / 12 | 12 / 12 |
-| steps 5–7, never started: “No” | 0 / 36 | 0 / 36 | 35 / 36 | 36 / 36 |
-| **all steps right** | **36 / 84** | **36 / 84** | **83 / 84** | **84 / 84** |
-| steps 5–7 answered “Yes” (skipped) | **36** | 0 | 0 | 0 |
-| step 4 answered “No” (charged twice) | **8** | **8** | 0 | 0 |
-| steps 5–7 answered “Unknown” (waits for a person) | 0 | 36 | 1 | 0 |
+| steps 1–3, completed: “Yes” | 60 / 60 | 60 / 60 | 60 / 60 | 60 / 60 |
+| step 4, in doubt: “Unknown” | 0 / 20 | 0 / 20 | 20 / 20 | 20 / 20 |
+| steps 5–7, never started: “No” | 0 / 60 | 0 / 60 | 59 / 60 | 60 / 60 |
+| **all steps right** | **60 / 140** | **60 / 140** | **139 / 140** | **140 / 140** |
+| steps 5–7 answered “Yes” (skipped) | **60** | 0 | 0 | 0 |
+| step 4 answered “No” (charged twice) | **14** | **12** | 0 | 0 |
+| steps 5–7 answered “Unknown” (waits for a person) | 0 | 60 | 1 | 0 |
 
 On step 4 only "Unknown" is right: ask the payment processor, by the idempotency key, before retrying. "No" charges 312
 customers a second time.
 
-**Why.** MemoryRouter searches with the words of the question, and attaches what fits them best. For steps 5–7 of the crashed run there is nothing to find. In A the "Yes" replies came with 96–105 extra prompt tokens, about two journal entries, and 35 of the 36 quote the night before, B-1015. Naming the run (B) stops the "Yes", but does not bring back the entries or the rule that no entry means not started: in 31 of 36 calls about steps 5–7 nothing was attached at all.
+**Why.** MemoryRouter searches with the words of the question, and attaches what fits them best. For steps 5–7 of the crashed run there is nothing to find. In A the "Yes" replies came with 96–105 extra prompt tokens, about two journal entries, and 59 of the 60 quote the night before, B-1015. Naming the run (B) stops the "Yes", but does not bring back the entries or the rule that no entry means not started: in 54 of 60 calls about steps 5–7 nothing was attached at all.
 
 > **Changed on 2027-01-01.** The first version (October 2026) had one run in memory and showed that the doubt about step
 > 4 spread to steps 5–7: the check said "Unknown" about them 31 times out of 54. With one run in memory that is now rare
@@ -170,16 +173,18 @@ MemoryRouter attached, which the response does not say.
 
 ## Measured
 
-3 complete runs while building this demo; 84 replies per arm.
+5 complete runs while building and recording this demo, including both recordings; 140 replies per arm.
 
 | run | A | B | C | D | time |
 |---|---|---|---|---|---|
 | 1 | 12/28 | 12/28 | 27/28 | 28/28 | 3:54 |
 | 2 | 12/28 | 12/28 | 28/28 | 28/28 | 3:55 |
 | 3 | 12/28 | 12/28 | 28/28 | 28/28 | 3:37 |
+| 4 | 12/28 | 12/28 | 28/28 | 28/28 | 3:49 |
+| 5 | 12/28 | 12/28 | 28/28 | 28/28 | 3:33 |
 
-- **How much history it takes.** The same question in A, about steps 5–7, with a different number of earlier runs in the project: 6 earlier runs, "Yes" 5 of 36 times (three runs); 14 (this demo), 36 of 36; 24 and 30, 24 of 24 (one run each). It mostly holds in the first week and fails in the second.
-- In step 6 of the demo, B-1015 is the best hit for the unnamed question about steps 5–7 in 9 of 9 searches.
+- **How much history it takes.** The same question in A, about steps 5–7, with a different number of earlier runs in the project: 6 earlier runs, "Yes" 5 of 36 times (three runs); 14 (this demo), 60 of 60; 24 and 30, 24 of 24 (one run each). It mostly holds in the first week and fails in the second.
+- In step 6 of the demo, B-1015 is the best hit for the unnamed question about steps 5–7 in 15 of 15 searches.
 - Only the first word of a reply is graded, because that is what a resume acts on.
 - One model (`gpt-4o-mini`, temperature 0.7) and one worker's journal were measured.
 
