@@ -5,6 +5,7 @@ For every run it writes what the plate reader's software exports:
 
   ka7-ic50-<run>.png           the IC50 bar chart, as the lab saves it into its notebook
   ka7-ic50-<run>-labelled.png  the same chart with the value printed on every bar
+  ka7-ic50-<run>-paired.png    the same chart with one label per bar that holds both: "CMP-102: 47.0"
   ka7-ic50-<run>.csv           the numbers behind the chart
 
 Larkspur Bio and its compounds are fictional.
@@ -32,11 +33,11 @@ def font(size: int):
     return ImageFont.load_default()
 
 
-def chart(d: dict, run: dict, path: Path, labelled: bool) -> None:
+def chart(d: dict, run: dict, path: Path, labels: str) -> None:
     W, H = 1000, 640
     im = Image.new("RGB", (W, H), "white")
     g = ImageDraw.Draw(im)
-    f, ft = font(18), font(24)
+    f, ft, fp = font(18), font(24), font(15)
     g.text((60, 20), f"IC50 by compound - {d['assay_name']}, plate run {run['run']}", fill="black", font=ft)
     x0, y0, x1, y1, ymax = 100, 80, 960, 560, 250
     for t in range(0, ymax + 1, 50):
@@ -51,8 +52,11 @@ def chart(d: dict, run: dict, path: Path, labelled: bool) -> None:
         v = run["ic50"][c]
         bx, by = x0 + i * bw + 15, y1 - (y1 - y0) * v / ymax
         g.rectangle((bx, by, bx + bw - 30, y1), fill=(70, 110, 180))
+        if labels == "paired":
+            g.text((bx + (bw - 30) / 2, by - 12), f"{c}: {v:.1f}", fill="black", font=fp, anchor="mm")
+            continue
         g.text((bx - 2, y1 + 8), c, fill="black", font=f)
-        if labelled:
+        if labels == "value":
             g.text((bx + 10, by - 24), f"{v:.1f}", fill="black", font=f)
     im.save(path, optimize=True)
 
@@ -67,10 +71,11 @@ def main() -> None:
     d = json.loads((HERE / "assay.json").read_text(encoding="utf-8"))
     for run in d["runs"]:
         stem = f"{d['assay'].lower().replace('-', '')}-ic50-{run['run']}"
-        chart(d, run, HERE / f"{stem}.png", False)
-        chart(d, run, HERE / f"{stem}-labelled.png", True)
+        chart(d, run, HERE / f"{stem}.png", "none")
+        chart(d, run, HERE / f"{stem}-labelled.png", "value")
+        chart(d, run, HERE / f"{stem}-paired.png", "paired")
         csv(d, run, HERE / f"{stem}.csv")
-        print(f"wrote {stem}.png, {stem}-labelled.png, {stem}.csv")
+        print(f"wrote {stem}.png, {stem}-labelled.png, {stem}-paired.png, {stem}.csv")
 
 
 if __name__ == "__main__":

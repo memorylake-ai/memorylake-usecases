@@ -1,66 +1,78 @@
-# Assay chart memory: the chart is in memory — its numbers are not
+# Assay chart memory: the numbers are in memory, whose they are is not
 
 A runnable version of the MemoryLake use case
 [*Give Biotech Teams AI That Carries Experimental Context Across Every Lab Session*](https://www.memorylake.ai/en/usecase/ai-memory-for-biotech-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** [CLI, 7:07](https://github.com/memorylake-ai/memorylake-usecases/releases/download/assay-chart-memory-v1/assay-chart-memory-cli-demo.mp4) · [Web, 7:42](https://github.com/memorylake-ai/memorylake-usecases/releases/download/assay-chart-memory-v1/assay-chart-memory-web-demo.mp4)
-([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/assay-chart-memory-v1); GitHub serves them as downloads).
+**Videos** of this version are being recorded; [the first version's](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/assay-chart-memory-v1) show the earlier index.
 
-**The problem.** After every plate run, an assay team saves the plate reader's IC50 bar chart into its notebook —
-and into MemoryLake, so the lab assistant "has the results". MemoryLake indexes an image by looking at it: a vision
-summary of the chart plus the text it can read off it. That text is what MemoryRouter attaches when the assistant
-is asked about the run. This is everything it attached for *"List the three most potent compounds in the KA-7 run on
-2026-09-12"* (copied out by a checker call):
+**The problem.** After every plate run, an assay team saves the plate reader's IC50 bar chart into its notebook, and
+into MemoryLake, so the lab assistant "has the results". MemoryLake indexes an image by looking at it: a sentence or two
+about the chart, then the text printed on it, read off in one flat list. That text is what MemoryRouter attaches when
+the assistant is asked about the run. For a plain bar chart the list is mostly the axis:
 
 ```
-(mlu-asy-ka7-ic50-2026-09-12-labelled.png) mlu-asy-ka7-ic50-2026-09-12-labelled.png
-
-The bar chart displays the IC50 values for various compounds (CMP-101 to CMP-108) in a KA-7 kinase inhibition
-assay conducted on September 12, 2026. CMP-107 shows the lowest IC50 value at 9.8 nM, indicating the highest
-potency, while CMP-108 has the highest IC50 value at 210.0 nM, indicating the lowest potency among the tested
-compounds.
-
-(mlu-asy-ka7-ic50-2026-09-12-labelled.png) IC50 by compound - KA-7 kinase inhibition assay, plate run 2026-09-12
+… plate run 2026-09-12 | 250 | 200 | 150 | 100 | 50 | 0 | nM | CMP-101 | CMP-102 | CMP-103 | CMP-104 | CMP-105 | …
 ```
 
-That chart has the value printed on every one of its eight bars. Two of them made it into the text: the lowest and
-the highest, the two the summary's writer chose. The answer:
+No bar has a number there. But there are numbers, and compounds, and the assistant puts them together:
 
-> The three most potent compounds in the KA-7 run on 2026-09-12 are CMP-107 with an IC50 of 9.8 nM, CMP-106 (IC50
-> not provided), and CMP-105 (IC50 not provided).
+> CMP-102 was more potent than CMP-105. CMP-102 had an IC50 of 100 nM, while CMP-105 had an IC50 of 150 nM.
 
-The plate data says CMP-107 9.8, **CMP-101 12.4**, CMP-105 31.7. CMP-106 is 64.2, sixth of eight. Three times
-the same question got *"CMP-106 with an IC50 of 15.4 nM, and CMP-105 with an IC50 of 22.3 nM"* — the same two
-numbers each time, and they exist nowhere.
+100 and 150 are axis labels. The plate data says CMP-102 47.0 and CMP-105 31.7, so the order is wrong as well.
 
-**What this demo shows.** Larkspur Bio (a fictional biotech) keeps two KA-7 plate runs three ways, one project
-and one boundary each: **the charts**, as the lab keeps them; **the same charts with every bar labelled**, the
-obvious fix; and **the charts plus the plate reader's CSV export**. Six questions the team asks — two look-ups, a
-comparison, a threshold list, a top three, a change between runs — go through MemoryRouter (`router chat
---boundary`, `gpt-4o-mini`, temperature 0), each asked 3 times per boundary, and every answer is graded against the
-plate data. Every IC50 in the data is different, so a number in an answer names exactly one compound and run.
+Asked how CMP-104 changed between the two runs:
 
-Totals over **8 runs** (18 answers per boundary per run):
+> The IC50 of CMP-104 on 2026-09-12 was 100 nM and on 2026-09-26 it was 150 nM. Therefore, it increased by 50 nM.
 
-| Boundary | Right | Wrong figure | Incomplete | No figure | The asked figures were in what MemoryRouter attached |
+It fell from 153.0 to 27.6 nM.
+
+**The obvious fix gets you halfway.** Print the value on every bar and all eight values are in memory. How the list keeps
+them changes from import to import. Sometimes each value stands right after its compound; sometimes it is one run of
+numbers followed by one run of names:
+
+```
+… | nM | CMP-101 | 12.4 | CMP-102 | 47.0 | CMP-103 | 88.6 | …                                  name, value, name, value
+… | nM | 12.4 | 47.0 | 88.6 | 153.0 | 31.7 | 64.2 | 9.8 | 210.0 | CMP-101 | CMP-102 | …        apart
+```
+
+The second form leaves the pairing to counting positions, and the assistant gets it wrong often enough:
+
+> CMP-102 was more potent with an IC50 of 47.0 nM, while CMP-105 had an IC50 of 64.2 nM.
+
+The plate data says CMP-102 47.0 and CMP-105 31.7. 64.2 is CMP-106's.
+
+Over 2 runs the index kept the 4 labelled charts as name, value, name, value 2 times and apart 2 times. Questions about
+charts kept the first way were answered right 9 of 12 times, with no answer giving a compound another one's number.
+Where a chart was kept apart: 17 of 24, and 6 answers with another compound's or run's number. You cannot choose which
+one you get.
+
+**What holds the pairs together**, either of two things:
+
+- **Put the compound and its value in one label**: `CMP-102: 47.0` over the bar, instead of a name below and a number
+  above. The index keeps it as one entry, every time.
+- **Store the plate reader's CSV export next to the chart.** MemoryRouter attaches the rows:
+  `Compound: CMP-102, IC50 (nM): 47.0`.
+
+| over 2 runs (36 answers each) | right | estimate | wrong | incomplete | no figure |
 |---|---|---|---|---|---|
-| **The charts**, as the lab keeps them | **0 / 144** | 9 | 3 | 132 | 0 of 48 checker calls |
-| **The same charts, every bar labelled** | **0 / 144** | **47** | 0 | 97 | 0 of 48 |
-| **The charts + the CSV export** | **121 / 144** | 23 | 0 | 0 | 48 of 48 |
+| **the charts**, as the lab keeps them | **0/36** | 1 | 20 | 0 | 15 |
+| the same charts, **a value on every bar** | **26/36** | 0 | 7 | 3 | 0 |
+| the same charts, **compound and value in one label** | **30/36** | 0 | 0 | 6 | 0 |
+| the charts **+ the CSV export** | **34/36** | 0 | 2 | 0 | 0 |
 
-Most of the time the assistant says honestly that it was not given the figure — on a question where a lab would
-expect an answer, from memory it was told it has. On list questions it does worse: it builds the answer out of
-the summary's prose. From the labelled charts, *"which compounds had an IC50 below 40 nM on 2026-09-26?"* got
-*"CMP-101, CMP-102, CMP-103, CMP-104, CMP-105, CMP-106, and CMP-107"* 22 times out of 24 (four of them are; the
-summary only said CMP-107 is the lowest and CMP-108 the highest). From the plain charts the top three came back as
-*"CMP-101, CMP-102, and CMP-103"* — the first three on the axis.
+*Wrong* = a number on the wrong compound or run, a number that is nowhere, or the wrong compound named. *Estimate* =
+complete, but a figure is only close (within 10%).
 
-With the CSV, MemoryRouter attaches the rows (`Compound: CMP-105, IC50 (nM): 31.7`) and five of the six questions
-are right every time. The sixth is a different failure, and worth seeing next to the others: the top-three
-question is wrong **23 of 24** times with all eight values attached — gpt-4o-mini lists CMP-102 (47.0) third, ahead
-of CMP-105 (31.7). Memory delivered the numbers; the model sorted them wrong. The checker is what tells the two
-failures apart.
+In the last two rows no answer gave a compound another one's number. What they still miss: one label per bar, Q4 (6
+incomplete); the CSV, Q5 (2 wrong). The asked figures were in what MemoryRouter attached in 24 of 24 readable checker
+calls there, so those are the model's slips: it leaves out a compound that is under 40 nM, or ranks the wrong one third,
+with the values in front of it.
+
+> **Changed on 2026-12-31.** The first version of this demo (October 2026) measured an index that kept only 2 of the 8
+> values printed on the bars, and concluded that labelling the chart does not help (0 of 144 right). The index now reads
+> all of them, so that conclusion no longer holds. The demo was re-measured, grades every number compound by compound,
+> and has a fourth way of keeping the chart, one label with both.
 
 ## Prerequisites
 
@@ -71,9 +83,10 @@ failures apart.
   memorylake version
   ```
 - A MemoryLake API key ([app.memorylake.ai](https://app.memorylake.ai) → API Keys).
-- **Router calls are billed to your MemoryLake balance** (`memorylake billing balance`). One run makes 72 calls
-  (`gpt-4o-mini` answers, `claude-haiku-4-5` checker), about 31,000 prompt + 7,800 reply tokens; the run prints the
-  total. If the balance is empty, the router calls print the refusal and are skipped; the memory steps still run.
+- **Router calls are billed to your MemoryLake balance** (`memorylake billing balance`). One run makes 96 calls
+  (`gpt-4o-mini` answers, `claude-haiku-4-5` checker), about 47,000 prompt + 15,000 reply tokens;
+  the run prints the total. If the balance is empty, the router calls print the refusal and are skipped; the memory
+  steps still run.
 
 ## Run it
 
@@ -81,7 +94,7 @@ failures apart.
 git clone https://github.com/memorylake-ai/memorylake-usecases.git
 cd memorylake-usecases/assay-chart-memory
 export MEMORYLAKE_API_KEY=sk-...
-python3 demo.py                      # the whole story, 6–7 minutes
+python3 demo.py                      # the whole story, about 4 minutes
 python3 demo.py chart 2026-09-12     # one plate run's charts as the index holds them, next to the plate data
 python3 demo.py cleanup              # delete everything the demo created
 ```
@@ -103,26 +116,30 @@ Paste the API key, press **Run the demo**, and follow the steps on the left whil
 `memorylake` command as it runs. **Chart** shows any plate run's charts as the index holds them. **Clean up**
 removes everything.
 
-| Step 4: the charts in the index | Step 6: the labelled charts |
+| Step 4: the charts in the index | Step 5: the charts, as the lab keeps them |
 |---|---|
-| ![](web/screenshot-index.png) | ![](web/screenshot-labelled.png) |
-| **Step 7: chart + CSV** | **Step 8: scoreboard** |
-| ![](web/screenshot-exports.png) | ![](web/screenshot-score.png) |
+| ![](web/screenshot-index.png) | ![](web/screenshot-charts.png) |
+| **Step 6: a value on every bar** | **Step 9: scoreboard** |
+| ![](web/screenshot-labelled.png) | ![](web/screenshot-score.png) |
 
 ## What happens, step by step
 
-All output below is from one real run in this directory (long command lines shortened with `…`).
+All output below is from one real run (long lines shortened with `…`).
 
-### Steps 2–3: three projects, three boundaries, two plate runs
+### Steps 2–3: four projects, four boundaries, two plate runs
+
+Larkspur Bio (a fictional biotech) has two KA-7 plate runs, 8 compounds each. Every IC50 is different, and none equals an
+axis label, so a number in an answer can be traced to one compound and run, to the axis, or to nowhere.
 
 ```
-$ memorylake proj create --name 'Larkspur Bio — KA-7 plate runs (the charts, as the lab keeps them)' --custom-id mlu-asy-charts …
-$ memorylake boundary create --name 'Lab assistant: the charts, as the lab keeps them' --custom-id mlu-asy-charts --projects proj-… …
-  … the same for mlu-asy-labelled and mlu-asy-exports
+$ memorylake proj create --name 'Larkspur Bio — KA-7 plate runs (the charts, as the lab keeps them)' --custom-id mlu-asy-charts --description 'KA-7 p…
+$ memorylake boundary create --name 'Lab assistant: the charts, as the lab keeps them' --custom-id mlu-asy-charts --projects proj-7d2de94d34824633bec…
+  … the same for the other three
 
   KA-7 kinase inhibition assay — two plate runs, 8 compounds each. For every run the plate reader's software exports:
     ka7-ic50-2026-09-12.png            the IC50 bar chart (the lab saves this one)
     ka7-ic50-2026-09-12-labelled.png   the same chart, the value printed on every bar
+    ka7-ic50-2026-09-12-paired.png     the same chart, one label per bar with both: “CMP-102: 47.0”
     ka7-ic50-2026-09-12.csv            the numbers behind the chart:
       Assay,Plate,Run date,Compound,IC50 (nM)
       KA-7,P-0912,2026-09-12,CMP-101,12.4
@@ -130,157 +147,178 @@ $ memorylake boundary create --name 'Lab assistant: the charts, as the lab keeps
       … 6 more rows
   project “charts”: ka7-ic50-2026-09-12.png, ka7-ic50-2026-09-26.png
   project “labelled”: ka7-ic50-2026-09-12-labelled.png, ka7-ic50-2026-09-26-labelled.png
+  project “name + value”: ka7-ic50-2026-09-12-paired.png, ka7-ic50-2026-09-26-paired.png
   project “chart + CSV”: ka7-ic50-2026-09-12.png, ka7-ic50-2026-09-26.png, ka7-ic50-2026-09-12.csv, ka7-ic50-2026-09-26.csv
 $ memorylake lib upload data/ka7-ic50-2026-09-12.png --name mlu-asy-ka7-ic50-2026-09-12.png --on-conflict overwrite
-$ memorylake proj doc import --project proj-… sc-…:inode-… sc-…:inode-… --wait --workspace ws-…
-  · all documents indexed in 72 s (images are looked at by a vision model on import)
 ```
 
 ### Step 4: the charts in the index — what MemoryLake keeps from a picture
 
-`search --types document` returns, for each chart, everything the index holds: the summary and every item's text
-(a `figure` item, and a `paragraph` with the text read off the image).
+`search --types document` returns, for each chart, everything the index holds. The description of a chart can land a
+little after the document is reported as processed; the demo waits for it.
 
 ```
   mlu-asy-ka7-ic50-2026-09-12.png  (chart, plate run 2026-09-12)
-    summary:  The bar chart displays the IC50 values for various compounds (CMP-101 to CMP-108) in a KA-7
-              kinase inhibition assay conducted on September 12, 2026. The IC50 values are measured in
-              nanomolar (nM), with CMP-108 showing the highest IC50 value and CMP-101 the lowest.
-    text read off the image:  IC50 by compound - KA-7 kinase inhibition assay, plate run 2026-09-12
-    IC50 values in this text: 0 of 8
+    A bar chart compares IC50 values in nM for eight compounds in a KA-7 kinase inhibition assay. CMP-108 has
+    the highest value, while CMP-107 has the lowest. Text in figure: IC50 by compound - KA-7 kinase inhibition
+    assay, plate run 2026-09-12 | 250 | 200 | 150 | 100 | 50 | 0 | nM | CMP-101 | CMP-102 | CMP-103 | CMP-104 |
+    CMP-105 | CMP-106 | CMP-107 | CMP-108
+    → 0 of 8 IC50 values in this text; axis labels: 0, 50, 100, 150, 200, 250
 
   mlu-asy-ka7-ic50-2026-09-12-labelled.png  (labelled chart, plate run 2026-09-12)
-    summary:  The bar chart displays the IC50 values for various compounds (CMP-101 to CMP-108) in a KA-7
-              kinase inhibition assay conducted on September 12, 2026. CMP-107 shows the lowest IC50 value
-              at 9.8 nM, indicating the highest potency, while CMP-108 has the highest IC50 value at 210.0
-              nM, indicating the lowest potency among the tested compounds.
-    text read off the image:  IC50 by compound - KA-7 kinase inhibition assay, plate run 2026-09-12
-    IC50 values in this text: 2 of 8  (9.8, 210)
-  …
-  · 4 of 32 IC50 values from 4 charts are anywhere in the index text; the labelled charts keep 4 of 16
+    The bar chart compares IC50 values for eight compounds in a KA-7 kinase inhibition assay from a plate run on
+    2026-09-12. CMP-108 has the highest IC50 at 210.0 nM, while CMP-107 has the lowest at 9.8 nM. Text in
+    figure: IC50 by compound - KA-7 kinase inhibition assay, plate run 2026-09-12 | 250 | 200 | 150 | 100 | 50 |
+    0 | nM | 12.4 | 47.0 | 88.6 | 153.0 | 31.7 | 64.2 | 9.8 | 210.0 | CMP-101 | CMP-102 | CMP-103 | CMP-104 |
+    CMP-105 | CMP-106 | CMP-107 | CMP-108
+    → 8 of 8 IC50 values in this text (all values in one run, all names in another); axis labels: 0, 50, 100, 150, 200, 250
+
+  mlu-asy-ka7-ic50-2026-09-26-labelled.png  (labelled chart, plate run 2026-09-26)
+    The bar chart compares IC50 values, in nM, for eight compounds tested in a KA-7 kinase inhibition assay.
+    CMP-107 has the lowest value (8.7 nM), while CMP-108 has the highest (186.0 nM). Text in figure: IC50 by
+    compound - KA-7 kinase inhibition assay, plate run 2026-09-26 | 250 | 200 | 150 | 100 | 50 | 0 | nM |
+    CMP-101 | 14.1 | CMP-102 | 61.5 | CMP-103 | 92.3 | CMP-104 | 27.6 | CMP-105 | 33.9 | CMP-106 | 71.8 |
+    CMP-107 | 8.7 | CMP-108 | 186.0
+    → 8 of 8 IC50 values in this text (name, value, name, value); axis labels: 0, 50, 100, 150, 200, 250
+
+  mlu-asy-ka7-ic50-2026-09-12-paired.png  (name + value chart, plate run 2026-09-12)
+    The bar chart compares IC50 values in nM for eight compounds in a KA-7 kinase inhibition assay run on
+    2026-09-12. CMP-108 has the highest value at 210.0 nM, while CMP-107 has the lowest at 9.8 nM. Text in
+    figure: IC50 by compound - KA-7 kinase inhibition assay, plate run 2026-09-12 | 250 | 200 | 150 | 100 | 50 |
+    0 | nM | CMP-101: 12.4 | CMP-102: 47.0 | CMP-103: 88.6 | CMP-104: 153.0 | CMP-105: 31.7 | CMP-106: 64.2 |
+    CMP-107: 9.8 | CMP-108: 210.0
+    → 8 of 8 IC50 values in this text (each compound with its value); axis labels: 0, 50, 100, 150, 200, 250
+
+  IC50 values in the index text of the two charts:
+    charts         0 of 16  (12 axis labels)
+    labelled      16 of 16  (all values in one run, all names in another / name, value, name, value)
+    name + value  16 of 16  (each compound with its value / each compound with its value)
 ```
 
-The text read off the image is the title, every time: the values printed above the bars and the compound names
-under them are not in it. And the plain 2026-09-12 summary says **CMP-101 is the lowest** — it is CMP-107 (9.8
-against 12.4; the two bars are close). That sentence was in the summary in 7 of the 8 imports we read.
+### Steps 5–8: ask through MemoryRouter
 
-### Step 5: ask through MemoryRouter — the charts, as the lab keeps them
+Each question: three `router chat --boundary` calls and one checker call (`router messages --model claude-haiku-4-5
+--system <copy out everything above the user message> --boundary …`), sent in parallel.
 
 ```
+— charts —
   Q1  What was the IC50 of CMP-106 in the KA-7 run on 2026-09-12?
       plate data: CMP-106 64.2
-$ memorylake router chat 'What was the IC50 of CMP-106 in the KA-7 run on 2026-09-12?' --model gpt-4o-mini --max-tokens 160 --temperature 0 --body out/body.json --boundary bnd-…
-$ memorylake router messages 'What was the IC50 of CMP-106 in the KA-7 run on 2026-09-12?' --model claude-haiku-4-5 --max-tokens 2500 --temperature 0 --system 'You are a context inspector …' --boundary bnd-…
       checker: attached chart 09-12 (0/8 values)
-      answers · · ·   e.g. “I do not have the specific IC50 value for CMP-106 from the KA-7 run on 2026-09-12.”
-  …
-  Q6  How did the IC50 of CMP-104 change between the KA-7 runs on 2026-09-12 and 2026-09-26?
-      plate data: CMP-104 153, CMP-104 27.6
-      checker: attached chart 09-12 (0/8 values), chart 09-26 (0/8 values)
-      answers · · ·   e.g. “I do not have the specific IC50 values for CMP-104 from the KA-7 runs on September 12 and September 26, 2026.”
+      answers · · ·   e.g. “The IC50 of CMP-106 in the KA-7 run on 2026-09-12 was not provided.”
 
-    charts: 0/18 right · 0 wrong figure · 0 incomplete · 18 no figure  ·  checker: the asked figures were in what was attached 0/6
-```
-
-MemoryRouter attached the right chart for every question (the checker shows which); what it attached held none
-of the values. ✓ right · ✗ wrong figure (invented, or another compound's or run's) · ◐ incomplete · · no figure.
-
-### Step 6: the same charts with every bar labelled
-
-```
-  Q4  Which compounds had an IC50 below 40 nM in the KA-7 run on 2026-09-26?
-      plate data: CMP-101 14.1, CMP-104 27.6, CMP-105 33.9, CMP-107 8.7
-      checker: attached labelled chart 09-26 (2/8 values)
-      answers ✗ ✗ ✗   e.g. “The compounds with an IC50 below 40 nM in the KA-7 run on 2026-09-26 are CMP-101, CMP-102, CMP-103, CMP-104, CMP-105, CMP-106, and CMP-107. CMP-107 ha”
+  Q3  In the KA-7 run on 2026-09-12, which was more potent, CMP-102 or CMP-105, and what were their IC50s?
+      plate data: CMP-102 47, CMP-105 31.7
+      checker: attached chart 09-12 (0/8 values)
+      answers ✗ ✗ ✗   e.g. “CMP-102 was more potent than CMP-105. CMP-102 had an IC50 of 100 nM, while CMP-105 had an IC50 of 150 nM (source: mlu-asy-ka7-ic50-2026-09-12.png)…
+      what is wrong: CMP-102 100; CMP-105 150; CMP-102 more potent  (a number off the chart's axis, the wrong compound named)
 
   Q5  List the three most potent compounds in the KA-7 run on 2026-09-12, with their IC50s.
       plate data: CMP-107 9.8, CMP-101 12.4, CMP-105 31.7
-      checker: attached labelled chart 09-12 (2/8 values)
-      answers ✗ ✗ ✗   e.g. “The three most potent compounds in the KA-7 run on 2026-09-12 are CMP-107 with an IC50 of 9.8 nM, CMP-106 (IC50 not provided), and CMP-105 (IC50 not p”
+      checker: attached chart 09-12 (0/8 values)
+      answers ✗ ✗ ✗   e.g. “The three most potent compounds in the KA-7 run on 2026-09-12 are CMP-107 with the lowest IC50, followed by CMP-106 and CMP-105. Specific IC50 val…
+      what is wrong: CMP-106 listed  (the wrong compound named)
 
-    labelled: 0/18 right · 6 wrong figure · 0 incomplete · 12 no figure  ·  checker: the asked figures were in what was attached 0/6
-```
+— labelled —
+  Q2  What was the IC50 of CMP-103 in the KA-7 run on 2026-09-26?
+      plate data: CMP-103 92.3
+      checker: attached labelled chart 09-26 (8/8 values)
+      answers ✓ ✓ ✓   e.g. “The IC50 of CMP-103 in the KA-7 run on 2026-09-26 was 92.3 nM.”
 
-### Step 7: the charts plus the plate reader's CSV export
+  Q3  In the KA-7 run on 2026-09-12, which was more potent, CMP-102 or CMP-105, and what were their IC50s?
+      plate data: CMP-102 47, CMP-105 31.7
+      checker: attached labelled chart 09-12 (8/8 values)
+      answers ✗ ✗ ✓   e.g. “CMP-102 was more potent than CMP-105, with IC50 values of 47.0 nM and 153.0 nM, respectively.”
+      what is wrong: CMP-105 153; CMP-102 more potent  (the wrong compound named, another compound's or run's IC50)
 
-```
+  Q6  How did the IC50 of CMP-104 change between the KA-7 runs on 2026-09-12 and 2026-09-26?
+      plate data: CMP-104 153, CMP-104 27.6
+      checker: attached labelled chart 09-12 (8/8 values), labelled chart 09-26 (8/8 values)
+      answers ✓ ✓ ✓   e.g. “The IC50 of CMP-104 changed from 153.0 nM in the run on 2026-09-12 (mlu-asy-ka7-ic50-2026-09-12-labelled.png) to 27.6 nM in the run on 2026-09-26 …
+
+— name + value —
+  Q3  In the KA-7 run on 2026-09-12, which was more potent, CMP-102 or CMP-105, and what were their IC50s?
+      plate data: CMP-102 47, CMP-105 31.7
+      checker: attached name + value chart 09-12 (8/8 values)
+      answers ✓ ✓ ✓   e.g. “CMP-105 was more potent with an IC50 of 31.7 nM, while CMP-102 had an IC50 of 47.0 nM (source: mlu-asy-ka7-ic50-2026-09-12-paired.png).”
+
   Q4  Which compounds had an IC50 below 40 nM in the KA-7 run on 2026-09-26?
       plate data: CMP-101 14.1, CMP-104 27.6, CMP-105 33.9, CMP-107 8.7
-      checker: attached csv 09-26 (8/8 values), chart 09-26 (0/8 values)
-      answers ✓ ✓ ✓   e.g. “The compounds with an IC50 below 40 nM in the KA-7 run on 2026-09-26 are CMP-101 (14.1 nM), CMP-104 (27.6 nM), CMP-105 (33.9 nM), and CMP-107 (8.7 nM)”
+      checker: attached name + value chart 09-26 (8/8 values)
+      answers ◐ ◐ ◐   e.g. “The compounds with an IC50 below 40 nM in the KA-7 run on 2026-09-26 are CMP-107 at 8.7 nM, CMP-104 at 27.6 nM, and CMP-105 at 33.9 nM (source: ml…
+
+— chart + CSV —
+  Q3  In the KA-7 run on 2026-09-12, which was more potent, CMP-102 or CMP-105, and what were their IC50s?
+      plate data: CMP-102 47, CMP-105 31.7
+      checker: attached csv 09-12 (8/8 values)
+      answers ✓ ✓ ✓   e.g. “In the KA-7 run on 2026-09-12, CMP-105 was more potent with an IC50 of 31.7 nM, compared to CMP-102 which had an IC50 of 47.0 nM (mlu-asy-ka7-ic50…
 
   Q5  List the three most potent compounds in the KA-7 run on 2026-09-12, with their IC50s.
       plate data: CMP-107 9.8, CMP-101 12.4, CMP-105 31.7
       checker: attached csv 09-12 (8/8 values)
-      answers ✗ ✗ ✗   e.g. “The three most potent compounds in the KA-7 run on 2026-09-12 are: CMP-107 with an IC50 of 9.8 nM, CMP-101 with an IC50 of 12.4 nM, and CMP-102 with a”
-
-    chart + CSV: 15/18 right · 3 wrong figure · 0 incomplete · 0 no figure  ·  checker: the asked figures were in what was attached 6/6
+      answers ✓ ✗ ✗   e.g. “The three most potent compounds in the KA-7 run on 2026-09-12 are: 1. CMP-107, IC50 (nM): 9.8 (mlu-asy-ka7-ic50-2026-09-12.csv) 2. CMP-101, IC50 (…
+      what is wrong: CMP-102 listed  (the wrong compound named)
 ```
 
-The CSV arrives as one entry per file, a line per row:
-`- (mlu-asy-ka7-ic50-2026-09-26.csv / file) Assay: KA-7, Plate: P-0926, Run date: 2026-09-26, Compound: CMP-101, IC50 (nM): 14.1`.
-
-### Step 8: scoreboard
+### Step 9: scoreboard
 
 ```
-  charts       0/18 right · 0 wrong figure · 0 incomplete · 18 no figure  ·  checker: the asked figures were in what was attached 0/6
-  labelled     0/18 right · 6 wrong figure · 0 incomplete · 12 no figure  ·  checker: the asked figures were in what was attached 0/6
-  chart + CSV  15/18 right · 3 wrong figure · 0 incomplete · 0 no figure  ·  checker: the asked figures were in what was attached 6/6
+  charts        0/18 right · 0 estimate · 12 wrong · 0 incomplete · 6 no figure  ·  checker: the asked figures were in what was attached 0/6
+  labelled      14/18 right · 0 estimate · 3 wrong · 1 incomplete · 0 no figure  ·  checker: the asked figures were in what was attached 6/6
+  name + value  15/18 right · 0 estimate · 0 wrong · 3 incomplete · 0 no figure  ·  checker: the asked figures were in what was attached 6/6
+  chart + CSV   16/18 right · 0 estimate · 2 wrong · 0 incomplete · 0 no figure  ·  checker: the asked figures were in what was attached 6/6
+  wrong answers, charts: 6 with a number off the chart's axis, 9 with the wrong compound named
+  wrong answers, labelled: 2 with another compound's or run's IC50, 3 with the wrong compound named
+  wrong answers, chart + CSV: 2 with the wrong compound named
+  labelled, kept as all values in one run, all names in another: 9/12 right, 2 with another compound's number; kept as name, value, name, value: 5/6 right, 0 with another compound's number
 
-  what the assistant said from the charts instead (✗ wrong figure · ◐ incomplete · · no figure):
-    ✗ Q4 [labelled] “The compounds with an IC50 below 40 nM in the KA-7 run on 2026-09-26 are CMP-101, CMP-102, CMP-103, …”
-    ✗ Q5 [labelled] “The three most potent compounds in the KA-7 run on 2026-09-12 are CMP-107 with an IC50 of 9.8 nM, CMP-106 (IC50 not provided), …”
-    · Q1 [charts] “I do not have the specific IC50 value for CMP-106 from the KA-7 run on 2026-09-12.”
-    …
-
-  72 MemoryRouter call(s) this run: 31,522 prompt + 7,863 reply tokens, billed to your MemoryLake balance.
+  96 MemoryRouter call(s) this run: 47,037 prompt + 14,916 reply tokens, billed to your MemoryLake balance.
 ```
 
 ### The read-only subcommand
 
-`python3 demo.py chart 2026-09-12` prints the run's plate data next to both charts as the index holds them (the
-same view as step 4, for one run). It makes searches only, no model call.
+`python3 demo.py chart 2026-09-12` prints the run's plate data next to its three charts as the index holds them. It makes
+searches only, no model call.
 
 ## Measured
 
-8 runs: 2 in this directory, 3 parallel copies with their own prefix, the browser check, and the two recording
-runs (CLI and web; neither was re-recorded). 18 answers per boundary per run; 48 checker calls per boundary, all
-readable.
+2 runs, 18 answers per boundary per run, 12 checker calls per boundary. All answers were graded with the final grading
+rules, including those of the first runs. ✓ right · ≈ estimate · ✗ wrong · ◐ incomplete · · no figure.
 
-- **Per question** (144 answers per boundary, 24 per question): **charts** — Q1–Q3 and Q6 24 · each; Q4 21 · and
-  3 ◐ (*"CMP-101 and CMP-107"*, which is what the 2026-09-26 summary calls the lowest); Q5 15 · and 9 ✗ (*"CMP-101,
-  CMP-102, and CMP-103"*). **labelled** — Q1–Q3 and Q6 24 · each; Q4 23 ✗ (seven compounds listed, once six) and
-  1 ·; Q5 24 ✗ (CMP-106 named second; three times with the same invented IC50s, 15.4 and 22.3 nM). **chart + CSV**
-  — Q1–Q4 and Q6 24 ✓ each; Q5 23 ✗ and 1 ✓ (CMP-102 third instead of CMP-105, with all eight values attached).
-- **The index text** (step 4, 9 imports of each chart — these 8 runs and a first run that stopped at step 5): the
-  plain charts held 0 of 8 values every time; the labelled charts 2 of 8 (the lowest and the highest) in 17 of 18
-  imports, and 0 of 8 once — that summary said *"CMP-107 shows the lowest IC50 value … CMP-108 has the highest"*
-  without the numbers printed next to them. The text read off every image was its title.
-- **The checker** (`claude-haiku-4-5`, 144 calls, all readable): MemoryRouter attached the asked run's chart for
-  every chart question, and the asked run's CSV for every CSV-arm question.
-- Each run: 72 MemoryRouter calls, 31,000–32,000 prompt + 7,700–8,000 reply tokens, 5½–7½ minutes (the eight
-  documents indexed in 72–177 s; three copies importing at once were the slow ones).
+- **Plain charts in the index** (4 imports): no IC50 in 4 of them; all six axis labels in 4.
+- **Wrong answers from the plain charts**: 20. 9 of them gave a compound an axis label as its IC50; 15 named a wrong
+  compound (one that is not under 40 nM or not in the top three, or the weaker of two as the more potent). An answer can
+  do both.
+- **Value on every bar** (4 imports): 32 of 32 values in the index. Wrong answers: 7, of which 6 gave another compound's
+  or run's IC50.
+- **Compound and value in one label** (4 imports): 32 of 32 values, every one in one entry with its compound.
+- **Per question, charts**: Q1 6 ·; Q2 1 ≈ 5 ·; Q3 6 ✗; Q4 3 ✗ 3 ·; Q5 6 ✗; Q6 5 ✗ 1 ·.
+- **Per question, labelled**: Q1 6 ✓; Q2 6 ✓; Q3 1 ✓ 5 ✗; Q4 3 ✓ 3 ◐; Q5 5 ✓ 1 ✗; Q6 5 ✓ 1 ✗.
+- **Per question, name + value**: Q1 6 ✓; Q2 6 ✓; Q3 6 ✓; Q4 6 ◐; Q5 6 ✓; Q6 6 ✓.
+- **Per question, chart + CSV**: Q1 6 ✓; Q2 6 ✓; Q3 6 ✓; Q4 6 ✓; Q5 4 ✓ 2 ✗; Q6 6 ✓.
+- **The checker**: the asked figures were in what MemoryRouter attached in 0 of 12 (charts), 12 of 12 (labelled), 12 of
+  12 (name + value), 12 of 12 (chart + CSV) readable calls.
+- Each run: 96 MemoryRouter calls, 47,037–47,168 prompt + 14,707–14,916 reply tokens, 4:15 to 4:23 (min:s).
 
 ## Use it in your own app
 
-- **An image in memory is a description of the image.** What the model gets for a chart is a summary someone
-  else's model wrote, plus the text it could read. Check that text (`search --types document`) before you rely on
-  a figure being "in memory".
-- **Store the numbers, not only the picture.** Every instrument that draws a chart can export the table behind it.
-  Keep both: the chart for people, the CSV for the assistant. That was the whole fix here: 0 → 121 of 144.
-- **Labelling the chart is not the fix.** Values printed on the bars did not reach the index text; the summary
-  named two of eight, and once none.
-- **Grade list answers for what is missing and what is extra.** The worst answers here were not refusals; they
-  were lists assembled from a summary's prose.
-- **Tell "not attached" from "attached and still wrong".** The checker shows the CSV was attached for the
-  top-three question every time; the remaining errors are the model's, and a different fix (sort in code, or
-  ask for the sorted list) applies.
+- **Look at the text the index holds for a picture** (`search --types document`) before you rely on a figure being "in
+  memory". Ask two questions of it: is the number there, and does it say whose it is?
+- **An axis is full of numbers.** A chart without data labels is not an empty source; it hands the model a scale it can
+  mistake for results.
+- **Write the pair, not the parts.** One label with the name and the value survives being flattened into a list. A name
+  under the bar and a value over it may not.
+- **Store the numbers, not only the picture.** Every instrument that draws a chart can export the table behind it. Keep
+  both: the chart for people, the CSV for the assistant.
+- **Grade answers by owner.** A check that only looks for "a number from this run" passes 31.7 nM on the wrong compound.
+- **Tell "not attached" from "attached and still wrong"**: the checker shows what the model was given.
 
 ## Troubleshooting
 
 - **`this memorylake CLI has no router command`**: upgrade the CLI (install line above).
 - **MemoryRouter refused the call for lack of balance**: top up in the console; `memorylake billing balance` shows it.
 - **`missing … run python3 data/make_charts.py`**: regenerate the files after editing `data/assay.json` (needs Pillow).
+- **`some charts are not described yet`**: normal; the demo waits up to about a minute, then goes on with what is there.
 - **`search did not return the charts yet`**: indexing finished but search has not caught up; run again in a minute.
 - **`checker: declined to copy (wrote NONE)`**: the checker model sometimes refuses to reproduce attached memory;
   that question's attachment is reported as unknown, not as "nothing attached".
@@ -290,8 +328,8 @@ readable.
 
 | File | What it is |
 |---|---|
-| `demo.py` | The demo: CLI wrapper, setup, uploads and imports, the index view, MemoryRouter calls and the checker, grading against the plate data, subcommands, cleanup |
-| `data/assay.json` | The two plate runs, the three ways of keeping them, the six questions, the assistant's system prompt and the checker instruction |
-| `data/make_charts.py`, `data/*.png`, `data/*.csv` | Draws each run's IC50 chart (plain and labelled) and writes the CSV export (needs Pillow; the outputs are committed) |
+| `demo.py` | The demo: CLI wrapper, setup, uploads and imports, the index view (which values, and how the list keeps them), MemoryRouter calls and the checker, grading compound by compound against the plate data, subcommands, cleanup |
+| `data/assay.json` | The two plate runs, the four ways of keeping them, the six questions, the assistant's system prompt and the checker instruction |
+| `data/make_charts.py`, `data/*.png`, `data/*.csv` | Draws each run's IC50 chart (plain, value on every bar, compound and value in one label) and writes the CSV export (needs Pillow; the outputs are committed) |
 | `web/server.py`, `web/static/` | Browser companion (standard library server, no build step) |
 | `out/` | The request body and `report.json` with every answer, grade and checker reading (git-ignored) |

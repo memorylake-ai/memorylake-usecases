@@ -12,6 +12,7 @@
   "arms": {
     "charts":   {"label": "the charts, as the lab keeps them", "short": "charts", "files": ["chart"]},
     "labelled": {"label": "the same charts with every bar labelled", "short": "labelled", "files": ["labelled"]},
+    "paired":   {"label": "the same charts with compound and value in one label", "short": "name + value", "files": ["paired"]},
     "exports":  {"label": "the charts plus the plate reader's CSV export", "short": "chart + CSV", "files": ["chart", "csv"]}
   },
   "questions": [

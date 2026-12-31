@@ -147,7 +147,7 @@ APP = App()
 def data_bundle() -> dict:
     d = demo.load_data()
     return {"company": d["company"], "assay": d["assay"], "assay_name": d["assay_name"], "unit": d["unit"],
-            "compounds": d["compounds"], "runs_data": d["runs"],
+            "compounds": d["compounds"], "layouts": demo.LAYOUT, "runs_data": d["runs"],
             "arms": {a: dict(d["arms"][a], files=demo.arm_files(d, a)) for a in demo.ARMS},
             "questions": [dict(q, truth=demo.truth_text(d, q)) for q in d["questions"]], "prefix": demo.PREFIX,
             "runs": demo.RUNS, "checks": demo.CHECKS, "model": demo.MODEL, "check_model": demo.CHECK_MODEL}
