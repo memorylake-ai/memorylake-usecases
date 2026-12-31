@@ -46,7 +46,7 @@
         <dl class="kv" style="margin-top:12px"><dt>Team</dt><dd>${esc(st.team?.name)} <span class="muted">(${esc(st.team?.role)})</span></dd>
           <dt>Tenant workspaces</dt><dd>${st.ready?.length ? st.ready.map(tname).map(esc).join(", ") + " — from an earlier run; running again reuses them" : '<span class="muted">none yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${st.status === "running" ? "disabled" : ""}>${st.ready?.length ? "Run again" : "Run the demo"}</button>
-          <span class="muted small">about 5–7 minutes · creates four workspaces, custom ids <code>${esc(S.data?.prefix || "")}-…</code></span></div></div>` : `
+          <span class="muted small">about 6–8 minutes · creates four workspaces, custom ids <code>${esc(S.data?.prefix || "")}-…</code></span></div></div>` : `
       <form class="card" id="connect-form">
         <label for="api-key">MemoryLake API key</label>
         <div class="field"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" required><button type="button" class="eye" data-act="eye">show</button></div>

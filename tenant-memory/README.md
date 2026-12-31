@@ -37,7 +37,7 @@ real support conversation. Sam Ortiz is a customer of two of them.
    boundary to the Memory Router **gets no error**. The model answers without memory, and makes something up.
 
 **Watch it run** (real recordings, unedited):
-_New recordings are being made._
+[CLI demo, 8:59](https://github.com/memorylake-ai/memorylake-usecases/releases/download/tenant-memory-v2/tenant-memory-cli-demo.mp4) · [Web companion demo, 9:39](https://github.com/memorylake-ai/memorylake-usecases/releases/download/tenant-memory-v2/tenant-memory-web-demo.mp4)
 
 ## Prerequisites
 
@@ -66,7 +66,7 @@ export MEMORYLAKE_API_KEY=sk-…
 python3 demo.py
 ```
 
-A run takes about 5–7 minutes; most of it is creating the workspaces, importing the documents and turning the three conversations
+A run takes about 6–8 minutes; most of it is creating the workspaces, importing the documents and turning the three conversations
 into memory. It makes three short gpt-4o-mini calls through the Memory Router; without balance for them, that part is skipped.
 
 With `MEMORYLAKE_API_KEY` set, the demo logs into its own CLI profile under `./.memorylake-demo/`
@@ -101,7 +101,7 @@ tenant and marks every hit with the tenant markers it contains. The terminal dra
 
 ![Web companion — offboarding: every id answers 404, the other tenants unchanged](https://github.com/memorylake-ai/memorylake-usecases/raw/main/tenant-memory/web/screenshot-offboard.png)
 
-
+[Watch the web companion demo (mp4, 9:39)](https://github.com/memorylake-ai/memorylake-usecases/releases/download/tenant-memory-v2/tenant-memory-web-demo.mp4).
 
 ## What happens, step by step
 
@@ -268,18 +268,18 @@ earlier versions of the service left under them. The team's default workspace ca
 
 ## Measured
 
-5 complete runs on 2027-01-01 with CLI v20261230 (from the CLI, including a resume and a `--reset`; from the web companion; and the
+7 complete runs on 2027-01-01 with CLI v20261230 (from the CLI, including a resume and a `--reset`; from the web companion; and the
 two recordings):
 
 | | every run |
 |---|---|
-| one workspace per tenant: cross-tenant hits | **0** (5 of 5); each tenant's own hits: Harbor 6–10, Kestrel 7–8, Nimbus 5–9 |
-| one shared workspace: cross-tenant hits | **2** (5 of 5) |
-| one shared workspace, after `proj delete`: facts left on the departed tenant's customer | **1** of 1 (5 of 5) |
-| Sam, one workspace per tenant: shared fact ids | **0** (5 of 5) |
-| default-deny | **refused 4 of 4** (5 of 5) |
-| `workspace delete` | 1.9–2.5 s; all seven ids answer `404` (5 of 5); the other tenants keep the same fact ids (5 of 5) |
-| Memory Router with the deleted boundary | no error (5 of 5), 21 prompt tokens, the same as with no memory; the 12-month rule missing from 5 of 5 answers |
+| one workspace per tenant: cross-tenant hits | **0** (7 of 7); each tenant's own hits: Harbor 6–10, Kestrel 7–8, Nimbus 5–9 |
+| one shared workspace: cross-tenant hits | **2** (7 of 7) |
+| one shared workspace, after `proj delete`: facts left on the departed tenant's customer | **1** of 1 (7 of 7) |
+| Sam, one workspace per tenant: shared fact ids | **0** (7 of 7) |
+| default-deny | **refused 4 of 4** (7 of 7) |
+| `workspace delete` | 1.9–2.5 s; all seven ids answer `404` (7 of 7); the other tenants keep the same fact ids (7 of 7) |
+| Memory Router with the deleted boundary | no error (7 of 7), 21 prompt tokens, the same as with no memory; the 12-month rule missing from 7 of 7 answers |
 
 A separate probe repeated the by-id reads 25 seconds after a delete: still `404`. It also reused the deleted project's and
 boundary's custom ids in another workspace, which worked.
