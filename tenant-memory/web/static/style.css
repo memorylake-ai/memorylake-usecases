@@ -80,7 +80,9 @@ button { font: inherit; }
 .lead { color: var(--muted); margin: 0 0 18px; max-width: 72ch; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
 .card + .card { margin-top: 12px; }
-.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.grid > .card + .card, .grid3 > .card + .card { margin-top: 0; }
+.card + .grid, .card + .grid3, .grid + .card, .grid3 + .card { margin-top: 12px; }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .spread { justify-content: space-between; }
 .muted { color: var(--muted); }

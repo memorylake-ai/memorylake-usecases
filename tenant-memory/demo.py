@@ -9,10 +9,12 @@ Story
 Harbor Dental, Kestrel Freight and Nimbus Yoga.  Each tenant gets its own
 MemoryLake workspace: its own project, its own documents, its own conversations,
 its own memories.  The demo asks the same question in all three and counts every
-tenant's marker words in every hit (a 3 x 3 leak matrix), shows one person who is
-a customer of two tenants and has two separate memories under one actor id, has
-tenant A name tenant B's project (refused), and finally offboards a tenant with
-`workspace delete` — then lists, honestly, what that command does not delete.
+tenant's marker words in every hit (a 3 x 3 leak matrix), then repeats it with all
+three tenants in ONE shared workspace (it leaks, and offboarding leaves a customer
+behind), shows one person who is a customer of two tenants and has two separate
+memories under one actor id, has tenant A name tenant B's project (refused), and
+finally offboards a tenant with `workspace delete` and checks, by id, what is gone
+and what is not.
 
 Everything here is a plain CLI command, echoed as it runs.  The companion web
 app (web/server.py) drives the same functions and streams the same events.
@@ -143,9 +145,11 @@ class CLI:
             if rc == 0:
                 break
             e = CLIError([self.binary, *map(str, args)], rc, out, err)
-            if retryable and attempt < 4 and e.has(*self.TRANSIENT):
+            # 503 AUTHORIZATION_UNAVAILABLE is refused before anything runs, so writes are safe to repeat too.
+            refused = e.has("authorization_unavailable")
+            if (retryable or refused) and attempt < (6 if refused else 4) and (refused or e.has(*self.TRANSIENT)):
                 attempt += 1
-                note(f"network hiccup; retry {attempt}/4 in {2 * attempt}s")
+                note(f"network hiccup; retry {attempt} in {2 * attempt}s")
                 time.sleep(2 * attempt)
                 continue
             raise e
@@ -227,6 +231,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         die("this demo needs `memorylake workspace delete` (CLI v20261013 or later); reinstall the CLI:\n"
             "  curl -fsSL https://raw.githubusercontent.com/memorylake-ai/memorylake-cli/main/scripts/install.sh | sh")
     team = cli.run("team", "get")
+    # a default team is named after the account's e-mail address: do not show it in full on screen
+    team["name"] = re.sub(r"^(.)[^@\s]*@", r"\1…@", team.get("name") or "")
     cli.team = team  # type: ignore[attr-defined]
     note(f"connected to team “{team.get('name')}” as {team.get('caller_role')}")
     emit("connected", "", team=team.get("name"), role=team.get("caller_role"))
@@ -316,10 +322,6 @@ def provision(cli: CLI, story: dict, reset: bool) -> dict:
     if reset:
         note("--reset: deleting everything the demo created first")
         cleanup(cli, story, quiet=True)
-    for ws_id in (json.loads(OFFBOARDED.read_text()) if OFFBOARDED.exists() else []):
-        # A run that stopped half-way through offboarding leaves the tenant's boundary holding its custom id.
-        if clear_workspace(cli, ws_id, quiet=True):
-            note(f"removed what an earlier offboarding left under {ws_id}")
     ids: dict = {"tenants": {}, "actors": {}}
     ids["actors"][story["bot"]["key"]] = ensure_actor(cli, story["bot"]["key"], story["bot"]["display"], story["bot"]["description"])
     for p in story["people"]:
@@ -505,6 +507,23 @@ def ask_tenant(cli: CLI, story: dict, ids: dict, t: dict, question: str, echo: b
     return hit_texts(facts) + hit_texts(docs)
 
 
+def matrix_table(tenants: list[dict], matrix: dict, asked: str) -> str:
+    width = max(len(t["name"]) for t in tenants) + len(asked) + 6
+    lines = ["", "  hits containing markers of →".ljust(max(width, 32)) + "".join(o["name"].rjust(18) for o in tenants)]
+    for t in tenants:
+        row = f"  {asked} {t['name']}".ljust(max(width, 32))
+        for o in tenants:
+            n = matrix[t["key"]][o["key"]]
+            row += (f"{n}" + (" ✓" if (o is t and n > 0) or (o is not t and n == 0) else " ✗")).rjust(18)
+        lines.append(row)
+    return "\n".join(lines)
+
+
+def count_leaks(tenants: list[dict], matrix: dict) -> tuple[int, bool]:
+    leaks = sum(matrix[t["key"]][o["key"]] for t in tenants for o in tenants if o is not t)
+    return leaks, all(matrix[t["key"]][t["key"]] > 0 for t in tenants)
+
+
 def leak_matrix(cli: CLI, story: dict, ids: dict) -> dict:
     q = story["question"]
     say(f"\n  The same question, asked inside each tenant's workspace:\n    “{q}”")
@@ -517,26 +536,82 @@ def leak_matrix(cli: CLI, story: dict, ids: dict) -> dict:
         matrix[t["key"]] = {o["key"]: sum(1 for _, text in hits if markers_in(text, o)) for o in tenants}
         samples[t["key"]] = [text for kind, text in hits if kind == "fact"][:3]
         note(f"{t['name']}: {len(hits)} hit(s)")
-    width = max(len(t["name"]) for t in tenants)
-    lines = ["", "  hits containing markers of →".ljust(width + 17) + "".join(o["name"].rjust(18) for o in tenants)]
-    for t in tenants:
-        row = f"  asked inside {t['name']}".ljust(width + 17)
-        for o in tenants:
-            n = matrix[t["key"]][o["key"]]
-            cell = f"{n}" + (" ✓" if (o is t and n > 0) or (o is not t and n == 0) else " ✗")
-            row += cell.rjust(18)
-        lines.append(row)
-    say("\n".join(lines))
-    leaks = sum(matrix[t["key"]][o["key"]] for t in tenants for o in tenants if o is not t)
-    own = all(matrix[t["key"]][t["key"]] > 0 for t in tenants)
+    say(matrix_table(tenants, matrix, "asked inside"))
+    leaks, own = count_leaks(tenants, matrix)
     say(f"\n  cross-tenant hits: {leaks}   ·   every tenant found its own answer: {'yes' if own else 'NO'}")
     for t in tenants:
         say(f"\n  {t['name']} — top facts:")
-        for s in samples[t["key"]]:
-            say(f"    - {s}")
+        for x in samples[t["key"]]:
+            say(f"    - {x}")
     emit("matrix", "", tenants=[dict(key=t["key"], name=t["name"]) for t in tenants], matrix=matrix,
          leaks=leaks, own=own, samples=samples, question=q)
     return dict(matrix=matrix, leaks=leaks, own=own)
+
+
+# --------------------------------------------------------------------------- step 5: the shortcut, one shared workspace
+
+SHARED_NAME = "All tenants in one workspace (Relaybench demo)"
+
+
+def shared_workspace(cli: CLI, story: dict, ids: dict) -> dict:
+    """The comparison: the same tenants as three projects of one workspace, with the same pinned rules and preferences."""
+    tenants = story["tenants"]
+    say("\n  A common shortcut: one workspace for everybody, one project per tenant. Same rules, same customer")
+    say("  preferences as before, pinned word for word (no documents or conversations in this comparison).")
+
+    def find():
+        return cli.try_run("workspace", "get", cid("shared"), "--by-custom-id", echo=False)
+
+    old = find()
+    if old:  # an interrupted run; this workspace is only ever used inside this step
+        cli.run("workspace", "delete", old["id"], "--confirm", old["name"])
+    ws = create(cli, ["workspace", "create", "--name", SHARED_NAME, "--custom-id", cid("shared"),
+                      "--description", "Comparison: three tenants sharing one workspace. Demo data."], find)
+    w, projects = ws["id"], {}
+    for p in story["people"]:
+        bind(cli, ids["actors"][p["key"]], w)
+    for t in tenants:
+        custom = cid("shared", t["key"])
+        proj = create(cli, ["proj", "create", "--name", f"{t['name']} (shared workspace)", "--custom-id", custom],
+                      lambda: cli.try_run("proj", "get", custom, "--by-custom-id", ws=w, echo=False), ws=w)
+        projects[t["key"]] = proj["id"]
+        cli.run("fact", "add", "--project", proj["id"], *t["facts"], ws=w)
+        for k, p in t["people"].items():
+            cli.run("fact", "add", "--actor", ids["actors"][k], p["pin"], ws=w)
+    time.sleep(5)  # let the search index catch up
+
+    q = story["question"]
+    say(f"\n  The same question again. Each tenant's agent passes only its own project and its own customer:")
+    matrix, foreign = {}, []
+    for t in tenants:
+        actors = ",".join(ids["actors"][k] for k in t["people"])
+        res = cli.run("search", q, "--projects", projects[t["key"]], "--actors", actors, "--types", "fact", "--top-k", "10", ws=w) or {}
+        texts = [x for _, x in hit_texts(res)]
+        matrix[t["key"]] = {o["key"]: sum(1 for x in texts if markers_in(x, o)) for o in tenants}
+        foreign += [dict(inside=t["name"], fact=x) for x in texts if any(markers_in(x, o) for o in tenants if o is not t)]
+    say(matrix_table(tenants, matrix, "asked for"))
+    leaks, own = count_leaks(tenants, matrix)
+    say(f"\n  cross-tenant hits: {leaks}")
+    for x in foreign:
+        say(f"    {x['inside']}'s agent was handed: {x['fact']}")
+    say("  A person's memory belongs to the workspace, not to a project: both tenants share the one memory of Sam.")
+
+    gone = next(t for t in tenants if t["key"] == story["offboard"])
+    say(f"\n  Now {gone['name']} leaves. In this layout, offboarding means deleting its project:")
+    cli.run("proj", "delete", projects[gone["key"]], ws=w)
+    stranded = []
+    for k in gone["people"]:
+        name = next(p["display"] for p in story["people"] if p["key"] == k)
+        for f in list_facts(cli, w, actors=[ids["actors"][k]], echo=True):
+            stranded.append(dict(person=name, fact=f["fact"]))
+            note(f"still stored after `proj delete`: {f['fact']}")
+    if not stranded:
+        note(f"nothing left on {gone['name']}'s customers")
+    say("\n  That was the comparison; this workspace is deleted again.")
+    cli.run("workspace", "delete", w, "--confirm", ws["name"])
+    out = dict(leaks=leaks, own=own, matrix=matrix, foreign=foreign, stranded=stranded)
+    emit("shared", "", tenants=[dict(key=t["key"], name=t["name"]) for t in tenants], tenant=gone["name"], **out)
+    return out
 
 
 def tenant_ids(cli: CLI, story: dict, key: str) -> dict:
@@ -571,7 +646,7 @@ def ask_free(cli: CLI, key: str, question: str) -> dict:
     return dict(tenant=t["name"], key=key, question=question, rows=rows, foreign=foreign)
 
 
-# --------------------------------------------------------------------------- step 5: one person, two tenants
+# --------------------------------------------------------------------------- step 6: one person, two tenants
 
 def same_person(cli: CLI, story: dict, ids: dict) -> dict:
     person = next(p for p in story["people"] if len(tenants_of(story, p["key"])) > 1)
@@ -596,7 +671,7 @@ def same_person(cli: CLI, story: dict, ids: dict) -> dict:
     return dict(shared=len(a & b), foreign=foreign)
 
 
-# --------------------------------------------------------------------------- step 6: default-deny
+# --------------------------------------------------------------------------- step 7: default-deny
 
 def attempt(cli: CLI, label: str, *args: str, ws: str) -> dict:
     try:
@@ -630,7 +705,7 @@ def default_deny(cli: CLI, story: dict, ids: dict) -> list[dict]:
     return results
 
 
-# --------------------------------------------------------------------------- step 7: offboard a tenant
+# --------------------------------------------------------------------------- step 8: offboard a tenant
 
 def snapshot(cli: CLI, story: dict, ids: dict, t: dict) -> set[str]:
     w, projects, actors = tenant_scope(story, ids, t)
@@ -665,6 +740,17 @@ def remains(cli: CLI, ws_id: str, echo: bool = True) -> dict:
     return dict(projects=projects, boundaries=bnds)
 
 
+def ask_router(cli: CLI, question: str, boundary: str | None = None, echo: bool = True) -> dict | None:
+    """One gpt-4o-mini call through the Memory Router. None when the account has no balance for it."""
+    try:
+        r = cli.run("router", "chat", question, "--model", "gpt-4o-mini", *(["--boundary", boundary] if boundary else []), echo=echo)
+    except CLIError as e:
+        if e.has("402", "insufficient", "quota", "balance", "payment required"):
+            return None
+        raise
+    return dict(tokens=r["usage"]["prompt_tokens"], reply=" ".join(r["choices"][0]["message"]["content"].split()))
+
+
 def offboard(cli: CLI, story: dict, ids: dict) -> dict:
     gone = next(t for t in story["tenants"] if t["key"] == story["offboard"])
     stay = [t for t in story["tenants"] if t is not gone]
@@ -672,8 +758,22 @@ def offboard(cli: CLI, story: dict, ids: dict) -> dict:
     say(f"\n  {gone['name']} cancels its Relaybench contract. Everything Relay knew for them must go.")
     before = {t["key"]: snapshot(cli, story, ids, t) for t in story["tenants"]}
     docs = pages(cli, ["proj", "doc", "list", "--project", tid["project"]], 100, ws=tid["ws"], echo=False)
-    say(f"  {gone['name']} holds {len(before[gone['key']])} fact(s), {len(docs)} document(s) and a boundary; "
+    convs = pages(cli, ["conv", "list"], 100, ws=tid["ws"], echo=False)
+    say(f"  {gone['name']} holds {len(before[gone['key']])} fact(s), {len(docs)} document(s), {len(convs)} conversation(s) and a boundary; "
         + ", ".join(f"{t['name']} {len(before[t['key']])}" for t in stay) + " fact(s)")
+
+    q = story["router_question"]
+    say(f"\n  Relay answers {gone['name']}'s customers through the Memory Router, scoped by the tenant's boundary:")
+    say(f"    “{q}”")
+    router = None
+    with_b = ask_router(cli, q, tid["boundary"])
+    if with_b is None:
+        note("no balance for the Memory Router on this account; skipping these three calls")
+    else:
+        plain = ask_router(cli, q)
+        router = dict(question=q, before=with_b, plain=plain)
+        note(f"with the boundary ({with_b['tokens']} prompt tokens): {with_b['reply']}")
+        note(f"the same call with no memory at all: {plain['tokens']} prompt tokens")
 
     say("\n  `workspace delete` asks for the workspace's name, typed out, instead of a prompt:")
     try:
@@ -694,58 +794,52 @@ def offboard(cli: CLI, story: dict, ids: dict) -> dict:
         checks.append(dict(label=label, ok=ok, detail=detail))
         note(f"{label}: {'✓' if ok else '✗'} {detail}".rstrip())
 
-    say("\n  Memory:")
-    try:
-        cli.run("workspace", "get", tid["ws"])
-        check("the workspace is gone", False, "workspace get still answers")
-    except CLIError as e:
-        check("the workspace is gone", e.has("404", "not found"), e.server_message())
-    for label, args in ((f"{gone['name']}'s facts are unreachable", ["fact", "list", "--projects", tid["project"]]),
-                        (f"{gone['name']}'s search is unreachable", ["search", "refund policy", "--projects", tid["project"]])):
+    def check_gone(label: str, *args: str, ws: str | None = None) -> None:
         try:
-            cli.run(*args, ws=tid["ws"])
+            cli.run(*args, ws=ws)
             check(label, False, "it still answers")
         except CLIError as e:
             check(label, e.has("404", "not found"), e.server_message())
+
+    say("\n  Is it gone? Ask for each thing by the id it had:")
+    w, proj = tid["ws"], tid["project"]
+    check_gone("the workspace is gone", "workspace", "get", w)
+    check_gone("its facts are gone", "fact", "list", "--projects", proj, ws=w)
+    check_gone("its search is gone", "search", "refund policy", "--projects", proj, ws=w)
+    check_gone("its project is gone", "proj", "get", proj, ws=w)
+    if docs:
+        check_gone(f"its document {docs[0]['name']} no longer downloads", "proj", "doc", "download", "--project", proj,
+                   docs[0]["id"], "--output", "-", ws=w)
+    for c in convs:
+        check_gone("its conversation is gone", "conv", "msg", "list", c["id"])
+    check_gone("its boundary is gone", "boundary", "get", tid["boundary"])
     for t in stay:
         after = snapshot(cli, story, ids, t)
         check(f"{t['name']} untouched", after == before[t["key"]], f"{len(after)} fact(s), same ids as before")
 
-    say(f"\n  Still there — reachable through the deleted workspace's id:")
-    left = remains(cli, tid["ws"])
+    if router:
+        say(f"\n  One of {gone['name']}'s chat widgets is still online and still sends the deleted boundary:")
+        late = router["after"] = ask_router(cli, q, tid["boundary"])
+        if late:
+            note(f"no error; {late['tokens']} prompt tokens (no memory: {router['plain']['tokens']}): {late['reply']}")
+            say("  Nothing leaks, but nothing fails either: the model answers from its own guesswork. Turn the tenant off in")
+            say("  your own app, or check `boundary get` first.")
+
+    say("\n  Not part of any workspace, so still there:")
     leftovers = []
-    for p in left["projects"]:
-        pdocs = pages(cli, ["proj", "doc", "list", "--project", p["id"]], 100, ws=tid["ws"])
-        first = ""
-        if pdocs:
-            rc, out, _ = cli.raw("proj", "doc", "download", "--project", p["id"], pdocs[0]["id"], "--output", "-", ws=tid["ws"])
-            first = next((l.strip() for l in out.splitlines() if l.strip()), "") if rc == 0 else ""
-        what = (f"project “{p['name']}” with {len(pdocs)} document(s)"
-                + (f"; `proj doc download` still returns {pdocs[0]['name']}: “{first[:70]}”" if first else ""))
-        leftovers.append(dict(kind="project", what=what))
-        note(f"still there: {what}")
-    for b in left["boundaries"]:
-        what = f"boundary “{b['name']}” ({b['id']}), and its custom id stays taken"
-        leftovers.append(dict(kind="boundary", what=what))
-        note(f"still there: {what}")
-    say(f"\n  Still there — team-level, outside any workspace:")
     folder = find_folder(cli, folder_name(gone), echo=True)
     if folder:
         names = [f["name"] for f in files_in(cli, folder["item_id"])]
-        leftovers.append(dict(kind="library", what=f"Library folder {folder_name(gone)}/ with {len(names)} file(s): {', '.join(names)}"))
-        note(f"still there: Library folder {folder_name(gone)}/ — {', '.join(names)}")
+        leftovers.append(dict(what_kind="library", what=f"Library folder {folder_name(gone)}/ with {len(names)} file(s): {', '.join(names)}"))
+        note(f"still there: Library folder {folder_name(gone)}/ — the original {', '.join(names)}")
     only_here = [p for p in story["people"] if [x["key"] for x in tenants_of(story, p["key"])] == [gone["key"]]]
     for p in only_here:
         a = find_actor(cli, p["key"], echo=True)
         if a:
-            leftovers.append(dict(kind="actor", what=f"actor {p['display']} ({a['id']}), bound to no workspace now"))
-            note(f"still there: actor {p['display']} → {a['id']}")
+            leftovers.append(dict(what_kind="actor", what=f"actor {p['display']} ({a['id']}): name and description “{a.get('description') or ''}”"))
+            note(f"still there: actor {p['display']} — name and description “{a.get('description') or ''}”")
 
-    say("\n  Offboarding is finished by deleting each of them, then checking again:")
-    for b in left["boundaries"]:
-        cli.run("boundary", "delete", b["id"])
-    for p in left["projects"]:
-        cli.run("proj", "delete", p["id"], ws=tid["ws"])
+    say("\n  Offboarding is finished by deleting those too, then checking again:")
     if folder:
         cli.run("lib", "delete", folder["item_id"])
     for p in only_here:
@@ -753,24 +847,23 @@ def offboard(cli: CLI, story: dict, ids: dict) -> dict:
         if a:
             # Their memories lived only in the deleted workspace, so there are no facts left to delete first.
             cli.run("actor", "delete", a["id"])
-    again = remains(cli, tid["ws"])
-    check("no project left under the deleted workspace", not again["projects"], f"{len(again['projects'])} left")
-    check("no boundary left under the deleted workspace", not again["boundaries"], f"{len(again['boundaries'])} left")
     check("Library folder removed", find_folder(cli, folder_name(gone), echo=True) is None)
     for p in only_here:
         check(f"actor {p['display']} removed", find_actor(cli, p["key"], echo=True) is None)
     ok = all(c["ok"] for c in checks)
     say(f"\n  offboarding checks: {sum(c['ok'] for c in checks)}/{len(checks)} ✓   ·   "
-        f"left behind by `workspace delete` alone: {len(leftovers)}")
-    emit("offboard", "", tenant=gone["name"], refusal=refusal, took=took, checks=checks, leftovers=leftovers,
+        f"left behind by `workspace delete` alone: {len(leftovers)} (team-level, outside the workspace)")
+    emit("offboard", "", tenant=gone["name"], refusal=refusal, took=took, checks=checks, leftovers=leftovers, router=router,
          before={k: len(v) for k, v in before.items()})
-    return dict(ok=ok, checks=checks, leftovers=leftovers, took=took, refusal=refusal)
+    return dict(ok=ok, checks=checks, leftovers=leftovers, took=took, refusal=refusal, router=router)
 
 
 # --------------------------------------------------------------------------- cleanup
 
 def clear_workspace(cli: CLI, ws_id: str, quiet: bool = False) -> int:
-    """Delete the boundaries and projects under a workspace id; `workspace delete` leaves both behind."""
+    """Delete any boundaries and projects still listed under a deleted workspace's id.
+
+    Until late 2026 `workspace delete` left both behind; now this normally finds nothing."""
     left = remains(cli, ws_id, echo=not quiet)
     for b in left["boundaries"]:
         cli.run("boundary", "delete", b["id"])
@@ -781,9 +874,9 @@ def clear_workspace(cli: CLI, ws_id: str, quiet: bool = False) -> int:
 
 def cleanup(cli: CLI, story: dict, quiet: bool = False) -> None:
     for w in demo_workspaces(cli, echo=not quiet):
-        n = clear_workspace(cli, w["id"], quiet)
+        remember_offboarded(w["id"])
         cli.run("workspace", "delete", w["id"], "--confirm", w["name"])
-        note(f"deleted workspace “{w['name']}” ({n} project(s) and boundaries first)")
+        note(f"deleted workspace “{w['name']}”")
     for ws_id in (json.loads(OFFBOARDED.read_text()) if OFFBOARDED.exists() else []):
         n = clear_workspace(cli, ws_id, quiet)
         if n:
@@ -806,7 +899,7 @@ def cleanup(cli: CLI, story: dict, quiet: bool = False) -> None:
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 7
+TOTAL = 8
 
 
 def run_pipeline(cli: CLI, reset: bool = False) -> dict:
@@ -817,17 +910,20 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     write_memory(cli, story, ids)
     banner(4, TOTAL, "Isolation — the same question in every tenant, every hit scanned for every tenant's markers")
     m = leak_matrix(cli, story, ids)
-    banner(5, TOTAL, "One person, two tenants — one actor id, two separate memories")
+    banner(5, TOTAL, "The shortcut — the same three tenants in one shared workspace")
+    sh = shared_workspace(cli, story, ids)
+    banner(6, TOTAL, "One person, two tenants — one actor id, two separate memories")
     p = same_person(cli, story, ids)
-    banner(6, TOTAL, "Default-deny — a tenant naming another tenant's data is refused")
+    banner(7, TOTAL, "Default-deny — a tenant naming another tenant's data is refused")
     d = default_deny(cli, story, ids)
-    banner(7, TOTAL, "Offboard a tenant — `workspace delete`, and what it leaves behind")
+    banner(8, TOTAL, "Offboard a tenant — `workspace delete`, then ask for everything by id")
     o = offboard(cli, story, ids)
     result = dict(leaks=m["leaks"], own=m["own"], shared_ids=p["shared"], denied=sum(r["refused"] for r in d),
-                  deny_total=len(d), offboard_ok=o["ok"], leftovers=[x["what"] for x in o["leftovers"]])
+                  deny_total=len(d), offboard_ok=o["ok"], leftovers=[x["what"] for x in o["leftovers"]],
+                  shared_leaks=sh["leaks"], shared_stranded=len(sh["stranded"]))
     OUT.mkdir(exist_ok=True)
-    (OUT / "result.json").write_text(json.dumps(dict(result, matrix=m["matrix"], deny=d, offboard=o), indent=2), encoding="utf-8")
-    say(f"\n  Summary: cross-tenant hits {m['leaks']} · same-person shared ids {p['shared']} · "
+    (OUT / "result.json").write_text(json.dumps(dict(result, matrix=m["matrix"], shared=sh, person=p, deny=d, offboard=o), indent=2), encoding="utf-8")
+    say(f"\n  Summary: cross-tenant hits {m['leaks']} (one shared workspace: {sh['leaks']}) · same-person shared ids {p['shared']} · "
         f"refused {result['denied']}/{result['deny_total']} · offboarding {'✓' if o['ok'] else '✗'}")
     note(f"result written to {OUT / 'result.json'}")
     emit("done", "", **result)

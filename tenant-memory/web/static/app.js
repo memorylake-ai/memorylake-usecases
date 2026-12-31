@@ -10,13 +10,14 @@
     { n: 2, title: "Provision", sub: "one workspace per tenant", view: "tenants" },
     { n: 3, title: "Write memory", sub: "rules + a conversation each", view: "memory" },
     { n: 4, title: "Leak matrix", sub: "same question, 3 tenants", view: "matrix" },
-    { n: 5, title: "One person", sub: "two tenants, two memories", view: "person" },
-    { n: 6, title: "Default-deny", sub: "naming another tenant", view: "deny" },
-    { n: 7, title: "Offboard", sub: "workspace delete", view: "offboard" },
+    { n: 5, title: "The shortcut", sub: "all in one workspace", view: "shared" },
+    { n: 6, title: "One person", sub: "two tenants, two memories", view: "person" },
+    { n: 7, title: "Default-deny", sub: "naming another tenant", view: "deny" },
+    { n: 8, title: "Offboard", sub: "delete, then ask by id", view: "offboard" },
   ];
   const S = {
     data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true,
-    stepStatus: {}, tenants: {}, sessions: {}, counts: null, matrix: null, person: null, deny: null, off: null, done: null,
+    stepStatus: {}, tenants: {}, sessions: {}, counts: null, matrix: null, shared: null, person: null, deny: null, off: null, done: null,
     ask: { tenant: "harbor", q: "", html: "" }, termCount: 0, lastEvent: 0, caughtUp: false,
   };
   const story = () => S.data?.story;
@@ -34,7 +35,7 @@
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, tenants, memory, matrix, person, deny, offboard, ask }[S.view];
+    const r = { connect, tenants, memory, matrix, shared, person, deny, offboard, ask }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
 
@@ -45,7 +46,7 @@
         <dl class="kv" style="margin-top:12px"><dt>Team</dt><dd>${esc(st.team?.name)} <span class="muted">(${esc(st.team?.role)})</span></dd>
           <dt>Tenant workspaces</dt><dd>${st.ready?.length ? st.ready.map(tname).map(esc).join(", ") + " — from an earlier run; running again reuses them" : '<span class="muted">none yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${st.status === "running" ? "disabled" : ""}>${st.ready?.length ? "Run again" : "Run the demo"}</button>
-          <span class="muted small">about 3–6 minutes · creates three workspaces, custom ids <code>${esc(S.data?.prefix || "")}-…</code></span></div></div>` : `
+          <span class="muted small">about 5–7 minutes · creates four workspaces, custom ids <code>${esc(S.data?.prefix || "")}-…</code></span></div></div>` : `
       <form class="card" id="connect-form">
         <label for="api-key">MemoryLake API key</label>
         <div class="field"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" required><button type="button" class="eye" data-act="eye">show</button></div>
@@ -55,8 +56,8 @@
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
     return `<h1>Can one tenant's memory ever show up in another tenant's agent?</h1>
       <p class="lead">Relaybench hosts one support agent, Relay, for three companies. Each tenant gets its own MemoryLake <b>workspace</b>.
-      The demo asks the same question inside all three and scans every hit for every tenant's marker words, shows one customer of two tenants with two separate memories,
-      has one tenant name another tenant's data, and offboards a tenant with <code>workspace delete</code> — then lists what that command leaves behind.
+      The demo asks the same question inside all three and scans every hit for every tenant's marker words, repeats it with all three tenants in one shared workspace,
+      shows one customer of two tenants with two separate memories, has one tenant name another tenant's data, and offboards a tenant with <code>workspace delete</code> — then asks for everything it had, by id.
       This page drives the <code>memorylake</code> CLI for real. The platform, its tenants and their customers are fictional.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
@@ -91,16 +92,35 @@
       }).join("")}</div>`;
   }
 
+  function matrixTable(m, asked) {
+    const head = `<tr><th>${asked} ↓ · hits with markers of →</th>${m.tenants.map((o) => `<th>${esc(o.name)}</th>`).join("")}</tr>`;
+    return `<table class="iso">${head}${m.tenants.map((t) => `<tr><td><b>${esc(t.name)}</b></td>${m.tenants.map((o) => {
+      const n = m.matrix[t.key][o.key]; const good = o.key === t.key ? n > 0 : n === 0;
+      return `<td><span class="pill ${good ? "ok" : "err"}" style="font-size:15px">${n} ${good ? "✓" : "✗"}</span></td>`; }).join("")}</tr>`).join("")}</table>`;
+  }
+
+  function shared() {
+    const m = S.shared; if (!m) return empty("The shortcut: one shared workspace");
+    return `<h1>All three tenants in one workspace — ${m.leaks} cross-tenant hits</h1>
+      <p class="lead">The common shortcut: one workspace for everybody, one <b>project</b> per tenant. Same pinned rules, same customer preferences, same question.
+      Each tenant's agent passes only its own project and its own customer.</p>
+      <div class="card">${matrixTable(m, "asked for")}
+        <p style="margin-bottom:0"><span class="pill ${m.leaks === 0 ? "ok" : "err"}">cross-tenant hits: ${m.leaks}</span> <span class="pill ${S.matrix?.leaks === 0 ? "ok" : ""}">one workspace each: ${S.matrix?.leaks ?? "—"}</span></p></div>
+      <div class="grid"><div class="card"><h2 style="margin-top:0">Handed to the wrong tenant</h2>
+        ${m.foreign.map((f) => `<div class="memfact personal"><span class="mk">!</span><span class="body small"><b>${esc(f.inside)}'s agent got:</b> ${esc(f.fact)}</span></div>`).join("") || '<p class="muted">nothing</p>'}
+        <p class="small muted" style="margin-bottom:0">A person's memory belongs to the workspace, not to a project.</p></div>
+      <div class="card"><h2 style="margin-top:0">After <code>proj delete</code> for ${esc(m.tenant)}</h2>
+        ${m.stranded.map((f) => `<div class="memfact personal"><span class="mk">!</span><span class="body small"><b>still stored:</b> ${esc(f.fact)}</span></div>`).join("") || '<p class="muted">nothing left</p>'}
+        <p class="small muted" style="margin-bottom:0">Deleting the tenant's project does not delete what was remembered about its customers.</p></div></div>`;
+  }
+
   function matrix() {
     const m = S.matrix; if (!m) return empty("Leak matrix");
-    const head = `<tr><th>asked inside ↓ · hits with markers of →</th>${m.tenants.map((o) => `<th>${esc(o.name)}</th>`).join("")}</tr>`;
-    const rows = m.tenants.map((t) => `<tr><td><b>${esc(t.name)}</b></td>${m.tenants.map((o) => {
-      const n = m.matrix[t.key][o.key]; const good = o.key === t.key ? n > 0 : n === 0;
-      return `<td><span class="pill ${good ? "ok" : "err"}" style="font-size:15px">${n} ${good ? "✓" : "✗"}</span></td>`; }).join("")}</tr>`).join("");
+    const table = matrixTable(m, "asked inside");
     return `<h1>The same question in every tenant — ${m.leaks} cross-tenant hits</h1>
       <p class="lead">“${esc(m.question)}” — asked inside each workspace (facts and document paragraphs). Every hit is scanned for every tenant's marker words.
       The diagonal is the positive control: the scan finds markers when they are there.</p>
-      <div class="card"><table class="iso">${head}${rows}</table>
+      <div class="card">${table}
         <p style="margin-bottom:0"><span class="pill ${m.leaks === 0 ? "ok" : "err"}">cross-tenant hits: ${m.leaks}</span> <span class="pill ${m.own ? "ok" : "err"}">every tenant found its own answer: ${m.own ? "yes" : "no"}</span></p></div>
       <div class="grid3">${m.tenants.map((t) => `<div class="card"><h2 style="margin-top:0">${esc(t.name)} — top facts</h2>
         ${(m.samples[t.key] || []).map((f) => `<div class="memfact clean"><span class="body small">${esc(f)}</span></div>`).join("")}</div>`).join("")}</div>`;
@@ -128,16 +148,20 @@
   function offboard() {
     const o = S.off; if (!o) return empty("Offboard a tenant");
     const ok = o.checks.filter((c) => c.ok).length;
-    return `<h1>${esc(o.tenant)} leaves — <code>workspace delete</code>, and what it leaves behind</h1>
-      <p class="lead">No prompt: <code>--confirm</code> must repeat the workspace's exact name. Before: ${Object.entries(o.before).map(([k, v]) => `${esc(tname(k))} ${v}`).join(" · ")} facts.</p>
+    const r = o.router;
+    return `<h1>${esc(o.tenant)} leaves — <code>workspace delete</code>, then ask for everything by id</h1>
+      <p class="lead">No prompt: <code>--confirm</code> must repeat the workspace's exact name. Facts before: ${Object.entries(o.before).map(([k, v]) => `${esc(tname(k))} ${v}`).join(" · ")}.</p>
       <div class="grid"><div class="card"><div class="muted small">wrong name</div><div class="bignum err">refused</div><div class="small mono">${esc(o.refusal)}</div></div>
-        <div class="card"><div class="muted small">exact name</div><div class="bignum ok">${o.took}s</div><div class="small">workspace deleted, with its project, documents, conversation and memories</div></div></div>
-      <div class="card"><div class="row spread"><h2 style="margin:0">Still there after <code>workspace delete</code></h2><span class="pill ${o.leftovers.length ? "err" : "ok"}">${o.leftovers.length} left behind</span></div>
-        <p class="small muted">The help says its projects, documents and memories go with it. Memories do (404). These do not:</p>
-        ${o.leftovers.map((l) => `<div class="memfact personal"><span class="mk">!</span><span class="body small"><span class="pill">${esc(l.kind)}</span> ${esc(l.what)}</span></div>`).join("") || '<p class="muted">nothing</p>'}
-        <p class="small muted" style="margin-bottom:0">Projects and boundaries answer through the deleted workspace's id; the Library folder and the actor are team-level. The demo deletes each, then checks again.</p></div>
+        <div class="card"><div class="muted small">exact name</div><div class="bignum ok">${o.took}s</div><div class="small">workspace deleted, with its project, documents, conversation, boundary and memories</div></div></div>
       <div class="card"><div class="row spread"><h2 style="margin:0">Checks</h2><span class="pill ${ok === o.checks.length ? "ok" : "err"}">${ok}/${o.checks.length} ✓</span></div>
-        ${o.checks.map((c) => `<div class="memfact ${c.ok ? "clean" : "personal"}"><span class="mk">${c.ok ? "✓" : "✗"}</span><span class="body small">${esc(c.label)} <span class="faint mono">${esc(c.detail)}</span></span></div>`).join("")}</div>`;
+        ${o.checks.map((c) => `<div class="memfact ${c.ok ? "clean" : "personal"}"><span class="mk">${c.ok ? "✓" : "✗"}</span><span class="body small">${esc(c.label)} <span class="faint mono">${esc(c.detail)}</span></span></div>`).join("")}</div>
+      ${r?.after ? `<div class="card"><h2 style="margin-top:0">A widget that still sends the deleted boundary</h2>
+        <p class="small muted">“${esc(r.question)}” through the Memory Router, gpt-4o-mini. After the delete the call does not fail; it answers with nothing attached.</p>
+        <div class="memfact clean"><span class="mk">✓</span><span class="body small"><b>before</b> · ${r.before.tokens} prompt tokens<br>${esc(r.before.reply)}</span></div>
+        <div class="memfact personal"><span class="mk">!</span><span class="body small"><b>after</b> · ${r.after.tokens} prompt tokens (no memory at all: ${r.plain.tokens})<br>${esc(r.after.reply)}</span></div></div>` : ""}
+      <div class="card"><div class="row spread"><h2 style="margin:0">Not part of any workspace</h2><span class="pill">${o.leftovers.length} deleted separately</span></div>
+        ${o.leftovers.map((l) => `<div class="memfact personal"><span class="mk">!</span><span class="body small">${esc(l.what)}</span></div>`).join("") || '<p class="muted">nothing</p>'}
+        <p class="small muted" style="margin-bottom:0">The Library and actors are team-level, so <code>workspace delete</code> leaves them. The demo deletes both.</p></div>`;
   }
 
   function askRows(r) {
@@ -198,7 +222,7 @@
     const busy = st.status === "running";
     ["#btn-run", "#btn-reset", "#btn-cleanup"].forEach((id) => ($(id).disabled = !st.connected || busy));
   }
-  function resetView() { S.tenants = {}; S.sessions = {}; S.counts = null; S.matrix = null; S.person = null; S.deny = null; S.off = null; S.done = null; S.ask.html = ""; }
+  function resetView() { S.tenants = {}; S.sessions = {}; S.counts = null; S.matrix = null; S.shared = null; S.person = null; S.deny = null; S.off = null; S.done = null; S.ask.html = ""; }
   async function runDemo(reset) {
     banner(""); resetView(); S.stepStatus = { 1: "done" };
     S.follow = true; const r = await api("/api/run", { reset }); if (r) { S.st = r; setConn(); }
@@ -206,7 +230,7 @@
   $("#btn-run").addEventListener("click", () => runDemo(false));
   $("#btn-reset").addEventListener("click", () => runDemo(true));
   $("#btn-cleanup").addEventListener("click", async () => {
-    if (!confirm("Delete the demo's three workspaces (with everything in them), its Library folders and its actors from your account?")) return;
+    if (!confirm("Delete the demo's workspaces (with everything in them), its Library folders and its actors from your account?")) return;
     banner(""); const r = await api("/api/cleanup", {}); if (r) { S.st = r; setConn(); }
   });
 
@@ -246,6 +270,7 @@
     else if (k === "session") S.sessions[`${d.tenant}-${d.person}`] = d;
     else if (k === "memory") S.counts = d.counts;
     else if (k === "matrix") S.matrix = d;
+    else if (k === "shared") S.shared = d;
     else if (k === "person") S.person = d;
     else if (k === "deny") S.deny = d;
     else if (k === "offboard") S.off = d;
@@ -260,7 +285,7 @@
     if (S.caughtUp && !["cmd", "note", "progress", "json", "text"].includes(k)) { renderSteps(); renderStage(); }
   }
   async function refreshState() { try { S.st = await (await fetch("/api/state")).json(); setConn(); if (S.view === "connect" || S.view === "ask") renderStage(); } catch { /* ignore */ } }
-  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "tenant", "session", "memory", "matrix", "person", "deny", "offboard", "cleaned", "done", "error"];
+  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "tenant", "session", "memory", "matrix", "shared", "person", "deny", "offboard", "cleaned", "done", "error"];
   function subscribe() {
     const es = new EventSource(`/api/stream?since=${S.lastEvent}`);
     // "error" is also EventSource's own connection-error event, which has no data: skip those.

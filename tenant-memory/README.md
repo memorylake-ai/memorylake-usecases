@@ -9,30 +9,35 @@ learned for them has to go. The page promises **per-tenant namespaces, default-d
 enforced at the retrieval boundary, and deletion per tenant.** This demo gives each tenant a **workspace** and tests each promise
 with a count you can read off the output.
 
+> **Changed on 2027-01-01.** When this demo was first published (October 2026), `workspace delete` left the tenant's project (its
+> documents still downloadable) and its boundary behind, and the demo deleted them by hand. That is fixed: they now go with the
+> workspace. The demo was rebuilt around what still goes wrong: tenants sharing one workspace, and a deleted scope that is still
+> being used.
+
 **What this demo shows.** Relaybench (fictional) hosts one support agent, **Relay**, for three companies: Harbor Dental, Kestrel
 Freight and Nimbus Yoga. Each tenant gets its own workspace with its own project, two policy documents, two pinned rules and a
 real support conversation. Sam Ortiz is a customer of two of them.
 
 1. **The same question in every tenant, a 3 × 3 leak matrix.** *"What is the refund policy, who handles escalations, and how does
-   this customer want to be contacted?"* is asked inside each workspace (facts and document paragraphs). Every hit is scanned for
-   every tenant's marker words (`whitening`, `front desk` … / `pallet`, `dispatch desk` … / `class credit`, `studio manager` …;
-   the lists are disjoint). Diagonal: each tenant finds its own answer. Off the diagonal: **0**.
-2. **One person, two tenants, two memories.** Sam has **one actor id**, bound to both workspaces. Inside Harbor Dental he wants
-   SMS reminders and has sensitive teeth; inside Kestrel Freight he wants phone calls on weekdays and ships from Reno dock 4.
-   Shared fact ids between the two views: **0**. Facts mentioning the other tenant: **0**.
-3. **Default-deny.** Code running for Harbor Dental names Kestrel Freight's project id, or a person who is not Harbor's customer:
-   **refused, 4 of 4**, with the server's reason (`Project '…' does not belong to workspace '…'`, `Actor '…' is not bound to
-   workspace '…'`). A request that mixes Harbor's project with Kestrel's is **refused whole**: it never returns the allowed half.
-4. **Offboarding: `workspace delete` removes the memories, not everything.** It will not run on a guess: a wrong `--confirm`
-   name is refused, and so is the team's default workspace. With the exact name, Nimbus Yoga's workspace is gone in about a
-   second: `fact list` and `search` answer `404`, and Harbor Dental and Kestrel Freight keep **the same fact ids as before**. The
-   help says *"its projects, documents and memories go with it"*, but **four things are still there**: the tenant's **project**
-   and its documents (`proj list --workspace <deleted id>` lists it, and `proj doc download` still returns the policy file), its
-   **boundary** (still listed, and its custom id stays taken across the team), the **Library folder** with its files, and the
-   **actor** of its member. The last two are team-level by design. The demo lists all four, deletes each, and checks again.
+   this customer want to be contacted?"* is asked inside each workspace. Every hit is scanned for every tenant's marker words
+   (`whitening`, `front desk` … / `pallet`, `dispatch desk` … / `class credit`, `studio manager` …; the lists are disjoint).
+   Diagonal: each tenant finds its own answer. Off the diagonal: **0**.
+2. **The shortcut leaks.** The same three tenants as three projects in **one** workspace, with the same rules and preferences.
+   Each agent passes only its own project and its own customer, and there are still **2 cross-tenant hits**: Harbor Dental's agent
+   is handed Sam's Kestrel Freight preference, and the other way round. A person's memory belongs to the workspace, not to a
+   project. And when Nimbus Yoga leaves, `proj delete` removes its rules but **not what was remembered about its customer**.
+3. **One person, two tenants, two memories.** With a workspace each, Sam has **one actor id** and two separate memories: SMS only
+   inside Harbor Dental, phone calls on weekdays inside Kestrel Freight. Shared fact ids: **0**.
+4. **Default-deny.** Code running for Harbor Dental names Kestrel Freight's project id, or a person who is not Harbor's customer:
+   **refused, 4 of 4**. A request that mixes Harbor's project with Kestrel's is **refused whole**.
+5. **Offboarding is one command, then two leftovers and one trap.** `workspace delete` refuses a wrong `--confirm` name. With the
+   exact name, the demo then asks for the workspace, facts, search, project, document download, conversation and boundary **by the
+   id each had**: all `404`, and the other two tenants keep the same fact ids. Still there, because they are team-level: the
+   **Library folder** with the original files and the customer's **actor**. The trap: a chat widget that keeps sending the deleted
+   boundary to the Memory Router **gets no error**. The model answers without memory, and makes something up.
 
 **Watch it run** (real recordings, unedited):
-[CLI demo, 5:42](https://github.com/memorylake-ai/memorylake-usecases/releases/download/tenant-memory-v1/tenant-memory-cli-demo.mp4) · [Web companion demo, 7:14](https://github.com/memorylake-ai/memorylake-usecases/releases/download/tenant-memory-v1/tenant-memory-web-demo.mp4)
+_New recordings are being made._
 
 ## Prerequisites
 
@@ -61,13 +66,14 @@ export MEMORYLAKE_API_KEY=sk-…
 python3 demo.py
 ```
 
-A run takes about 3–6 minutes; most of it is the three document imports and turning the three conversations into memory.
+A run takes about 5–7 minutes; most of it is creating the workspaces, importing the documents and turning the three conversations
+into memory. It makes three short gpt-4o-mini calls through the Memory Router; without balance for them, that part is skipped.
 
 With `MEMORYLAKE_API_KEY` set, the demo logs into its own CLI profile under `./.memorylake-demo/`
 (git-ignored) and leaves `~/.memorylake` alone. Without it, it uses your existing `memorylake auth login`.
 
-**The demo creates three workspaces** (`Harbor Dental (Relaybench demo)` and so on, custom ids `mlu-tnt-harbor` …) and works
-only inside them; it never reads or writes your existing workspaces. `cleanup` deletes them.
+**The demo creates four workspaces** (`Harbor Dental (Relaybench demo)` and so on, custom ids `mlu-tnt-harbor` …, plus one for the
+shared-workspace comparison, deleted again in the same step) and works only inside them; it never reads or writes your existing workspaces. `cleanup` deletes them.
 
 | | |
 |---|---|
@@ -87,15 +93,15 @@ so it is provisioned again from scratch and offboarded again.
 python3 web/server.py        # http://127.0.0.1:8768 — standard library only
 ```
 
-Paste the key, press **Run demo**, and follow the seven steps: the three tenants, the leak matrix, Sam's two memories side by side,
-the refused requests, and the offboarding checklist. **Ask** searches inside one tenant and marks every hit with the tenant
-markers it contains. The terminal drawer shows every `memorylake` command as it runs.
+Paste the key, press **Run demo**, and follow the eight steps: the three tenants, the leak matrix, the same matrix with everybody in
+one workspace, Sam's two memories side by side, the refused requests, and the offboarding checklist. **Ask** searches inside one
+tenant and marks every hit with the tenant markers it contains. The terminal drawer shows every `memorylake` command as it runs.
 
-![Web companion — the leak matrix: the same question in three tenants, 0 cross-tenant hits](https://github.com/memorylake-ai/memorylake-usecases/raw/main/tenant-memory/web/screenshot-matrix.png)
+![Web companion — all three tenants in one workspace: 2 cross-tenant hits, and a customer's memory left after proj delete](https://github.com/memorylake-ai/memorylake-usecases/raw/main/tenant-memory/web/screenshot-shared.png)
 
-![Web companion — offboarding: memories 404, the other tenants unchanged, the four things workspace delete left behind removed, 9/9 checks](https://github.com/memorylake-ai/memorylake-usecases/raw/main/tenant-memory/web/screenshot-offboard.png)
+![Web companion — offboarding: every id answers 404, the other tenants unchanged](https://github.com/memorylake-ai/memorylake-usecases/raw/main/tenant-memory/web/screenshot-offboard.png)
 
-[Watch the web companion demo (mp4, 7:14)](https://github.com/memorylake-ai/memorylake-usecases/releases/download/tenant-memory-v1/tenant-memory-web-demo.mp4).
+
 
 ## What happens, step by step
 
@@ -140,10 +146,10 @@ memorylake search '<the question>' --projects <harbor kb> --actors <relay>,<sam>
 ```
 
 ```
-  hits containing markers of →          Harbor Dental   Kestrel Freight       Nimbus Yoga
-  asked inside Harbor Dental                   6 ✓               0 ✓               0 ✓
-  asked inside Kestrel Freight                 0 ✓               9 ✓               0 ✓
-  asked inside Nimbus Yoga                     0 ✓               0 ✓               6 ✓
+  hits containing markers of →        Harbor Dental   Kestrel Freight       Nimbus Yoga
+  asked inside Harbor Dental                    7 ✓               0 ✓               0 ✓
+  asked inside Kestrel Freight                  0 ✓               8 ✓               0 ✓
+  asked inside Nimbus Yoga                      0 ✓               0 ✓               9 ✓
 
   cross-tenant hits: 0   ·   every tenant found its own answer: yes
 ```
@@ -151,7 +157,36 @@ memorylake search '<the question>' --projects <harbor kb> --actors <relay>,<sam>
 A search has to name its scope (`--projects` / `--actors`); one that names neither returns nothing, not "everything in the
 workspace". The diagonal is the positive control: the scan does find markers when they are there.
 
-### 5. One person, two tenants
+### 5. The shortcut: everybody in one workspace
+
+```bash
+memorylake workspace create --name 'All tenants in one workspace (Relaybench demo)' --custom-id mlu-tnt-shared --description '…'
+memorylake proj create --name 'Harbor Dental (shared workspace)' --custom-id mlu-tnt-shared-harbor --workspace <shared ws>   # and two more
+memorylake fact add --project <harbor project> '…' '…' --workspace <shared ws>
+memorylake fact add --actor <sam> 'Sam Ortiz wants Harbor Dental appointment reminders by SMS only, never phone calls.' --workspace <shared ws>
+memorylake search '<the question>' --projects <harbor project> --actors <sam> --types fact --top-k 10 --workspace <shared ws>
+memorylake proj delete <nimbus project> --workspace <shared ws>
+memorylake fact list --actors <priya> --workspace <shared ws>
+```
+
+```
+  hits containing markers of →       Harbor Dental   Kestrel Freight       Nimbus Yoga
+  asked for Harbor Dental                      3 ✓               1 ✗               0 ✓
+  asked for Kestrel Freight                    1 ✗               3 ✓               0 ✓
+  asked for Nimbus Yoga                        0 ✓               0 ✓               3 ✓
+
+  cross-tenant hits: 2
+    Harbor Dental's agent was handed: Sam Ortiz wants Kestrel Freight shipment updates by phone call, weekdays only.
+    Kestrel Freight's agent was handed: Sam Ortiz wants Harbor Dental appointment reminders by SMS only, never phone calls.
+
+  · still stored after `proj delete`: Priya Nair wants Nimbus Yoga messages by email; her home studio is Oakland.
+```
+
+This comparison holds only the pinned rules and preferences, no documents or conversations. The leak needs a person who is a
+customer of two tenants; giving that person one actor per tenant avoids it, at the cost of getting the actor id right in every
+call. With a workspace per tenant, `--workspace` alone decides.
+
+### 6. One person, two tenants
 
 ```bash
 memorylake fact list --actors <sam> --workspace <harbor ws>
@@ -159,20 +194,21 @@ memorylake fact list --actors <sam> --workspace <kestrel ws>
 ```
 
 ```
-  inside Harbor Dental's workspace — 5 fact(s) on Sam Ortiz:
-    - Sam Ortiz wants Harbor Dental appointment reminders by SMS only, never phone calls (as of 2026-10-06).
-    - The person's teeth are sensitive after whitening. (as of 2026-10-06)
+  inside Harbor Dental's workspace — 3 fact(s) on Sam Ortiz:
+    - Sam Ortiz's teeth are sensitive after whitening. (as of 2026-10-06)
+    - Sam Ortiz wants Harbor Dental appointment reminders by SMS only, never phone calls.
     …
-  inside Kestrel Freight's workspace — 2 fact(s) on Sam Ortiz:
-    - Sam Ortiz wants Kestrel Freight shipment updates by phone call rather than email, weekdays only (as of 2026-10-08).
-    - Sam Ortiz is from Ortiz Supply. (as of 2026-10-08)
+  inside Kestrel Freight's workspace — 4 fact(s) on Sam Ortiz:
+    - The user is from Ortiz Supply. (as of 2026-10-08)
+    - Sam Ortiz wants Kestrel Freight shipment updates by phone call, weekdays only.
+    …
 
   shared fact ids between the two views: 0   ·   facts mentioning the other tenant: 0
 ```
 
 The two preferences contradict each other (SMS only vs. phone calls), and neither tenant's agent ever sees the other one.
 
-### 6. Default-deny
+### 7. Default-deny
 
 ```
   · search Kestrel Freight's project: refused ✓  Project '…' does not belong to workspace '…' [INVALID_ARGUMENT]
@@ -183,70 +219,70 @@ The two preferences contradict each other (SMS only vs. phone calls), and neithe
 
 `fact list` answers `NOT_FOUND`, not "forbidden": from inside Harbor Dental, Kestrel's project does not exist.
 
-### 7. Offboard a tenant
+### 8. Offboard a tenant
 
 ```bash
+memorylake router chat 'What happens to unused passes at Nimbus Yoga? Answer in one sentence.' --model gpt-4o-mini --boundary <nimbus boundary>
 memorylake workspace delete <nimbus ws> --confirm 'Nimbus Yoga'                       # refused: not its exact name
 memorylake workspace delete <nimbus ws> --confirm 'Nimbus Yoga (Relaybench demo)'
-memorylake fact list --projects <nimbus kb> --workspace <nimbus ws>                   # 404
-memorylake proj list --workspace <nimbus ws>                                          # the project is still listed
-memorylake proj doc download --project <nimbus kb> <doc> --output - --workspace <nimbus ws>   # and its file still downloads
-memorylake boundary list --workspace <nimbus ws>                                      # so is the boundary
-memorylake boundary delete <bnd>
-memorylake proj delete <nimbus kb> --workspace <nimbus ws>
+memorylake workspace get <nimbus ws>                                                  # 404, and so are the next six
+memorylake fact list --projects <nimbus kb> --workspace <nimbus ws>
+memorylake search 'refund policy' --projects <nimbus kb> --workspace <nimbus ws>
+memorylake proj get <nimbus kb> --workspace <nimbus ws>
+memorylake proj doc download --project <nimbus kb> <doc> --output - --workspace <nimbus ws>
+memorylake conv msg list <conversation>
+memorylake boundary get <nimbus boundary>
+memorylake router chat 'What happens to unused passes at Nimbus Yoga? Answer in one sentence.' --model gpt-4o-mini --boundary <nimbus boundary>   # no error
 memorylake lib delete <folder>
 memorylake actor delete <priya>
 ```
 
 ```
   · refused ✓  refusing to delete `ws-…`: --confirm "Nimbus Yoga" does not match its name "Nimbus Yoga (Relaybench demo)"
-  · deleted in 0.9s — the help says “its projects, documents and memories go with it”
+  · deleted in 2.0s — the help says “its projects, documents and memories go with it”
 
-  Memory:
+  Is it gone? Ask for each thing by the id it had:
   · the workspace is gone: ✓ Workspace not found with id: ws-… [NOT_FOUND]
-  · Nimbus Yoga's facts are unreachable: ✓ Workspace not found with id: ws-… [NOT_FOUND]
-  · Nimbus Yoga's search is unreachable: ✓ Workspace not found with id: ws-… [NOT_FOUND]
-  · Harbor Dental untouched: ✓ 6 fact(s), same ids as before
-  · Kestrel Freight untouched: ✓ 6 fact(s), same ids as before
-
-  Still there — reachable through the deleted workspace's id:
-  · still there: project “Nimbus Yoga support KB” with 2 document(s); `proj doc download` still returns refund-policy.md: “# Nimbus Yoga - membership refund policy”
-  · still there: boundary “Relay for Nimbus Yoga” (bnd-…), and its custom id stays taken
-
-  Still there — team-level, outside any workspace:
-  · still there: Library folder mlu-tnt-nimbus/ — refund-policy.md, contact-policy.md
-  · still there: actor Priya Nair → actor-…
-
-  · no project left under the deleted workspace: ✓ 0 left
-  · no boundary left under the deleted workspace: ✓ 0 left
-  · Library folder removed: ✓
-  · actor Priya Nair removed: ✓
-
-  offboarding checks: 9/9 ✓   ·   left behind by `workspace delete` alone: 4
+  · its facts are gone: ✓ Workspace not found with id: ws-… [NOT_FOUND]
+  · its search is gone: ✓ Workspace not found with id: ws-… [NOT_FOUND]
+  · its project is gone: ✓ Project not found with id: proj-… [NOT_FOUND]
+  · its document refund-policy.md no longer downloads: ✓ Project not found with id: proj-… [NOT_FOUND]
+  · its conversation is gone: ✓ Conversation not found with id: conv-… [NOT_FOUND]
+  · its boundary is gone: ✓ Boundary not found with id: bnd-… [NOT_FOUND]
+  · Harbor Dental untouched: ✓ 5 fact(s), same ids as before
+  · Kestrel Freight untouched: ✓ 7 fact(s), same ids as before
 ```
 
-The demo writes the id of every workspace it deletes to `.memorylake-demo/offboarded.json` before deleting it, because the
-leftovers are reachable only through that id; `cleanup` and the next run sweep them. The team's default workspace cannot be
-deleted at all (`it is the team's default workspace … which other services look up`).
+Nimbus Yoga's rule says unused passes *become class credits valid for 12 months*. The same question before and after the delete:
+
+```
+  with the boundary     104 prompt tokens   Unused passes at Nimbus Yoga convert into class credits that are valid for 12 months.
+  deleted boundary       21 prompt tokens   Unused passes at Nimbus Yoga typically expire after a certain period, so it's recommended to use them before their expiration date.
+```
+
+21 tokens is what the same call costs with no memory at all. So nothing leaks, but the caller is not told either: switch the
+tenant off in your own app, or call `boundary get` first and stop on `404`.
+
+The demo keeps the ids of the workspaces it deletes in `.memorylake-demo/offboarded.json`, so `cleanup` can also remove what
+earlier versions of the service left under them. The team's default workspace cannot be deleted at all.
 
 ## Measured
 
-Nine complete runs on 2026-10-13 (six from the CLI, including a resume and a `--reset`; one from the web companion; the CLI
-and web recordings), all exit 0:
+5 complete runs on 2027-01-01 with CLI v20261230 (from the CLI, including a resume and a `--reset`; from the web companion; and the
+two recordings):
 
 | | every run |
 |---|---|
-| leak matrix: cross-tenant hits | **0** (9 of 9) |
-| leak matrix: each tenant finds its own markers | yes (9 of 9); hits with markers: Harbor 6–8, Kestrel 7–10, Nimbus 5–6 |
-| Sam: fact ids shared between the two tenants | **0** (9 of 9); facts mentioning the other tenant: 0 |
-| default-deny | **refused 4 of 4** (9 of 9) |
-| `workspace delete` | 0.8–1.5 s; wrong `--confirm` name refused (9 of 9); the other tenants keep the same fact ids (9 of 9) |
-| after the delete: project still listed, its document still downloadable | **every time**: 3 of 3 runs that check it, and under all 10 tenant workspaces deleted by earlier versions of the demo |
-| after the delete: boundary still listed, custom id still taken | 3 of 3 runs (the boundary was added in the last three) |
-| memory ready after the conversations | 47–59 s |
+| one workspace per tenant: cross-tenant hits | **0** (5 of 5); each tenant's own hits: Harbor 6–10, Kestrel 7–8, Nimbus 5–9 |
+| one shared workspace: cross-tenant hits | **2** (5 of 5) |
+| one shared workspace, after `proj delete`: facts left on the departed tenant's customer | **1** of 1 (5 of 5) |
+| Sam, one workspace per tenant: shared fact ids | **0** (5 of 5) |
+| default-deny | **refused 4 of 4** (5 of 5) |
+| `workspace delete` | 1.9–2.5 s; all seven ids answer `404` (5 of 5); the other tenants keep the same fact ids (5 of 5) |
+| Memory Router with the deleted boundary | no error (5 of 5), 21 prompt tokens, the same as with no memory; the 12-month rule missing from 5 of 5 answers |
 
-The extractor wrote Harbor Dental's facts in Spanish in 3 of the 6 runs that extracted that conversation afresh (the other three
-resumed an earlier run's tenant); the matrix counted them all the same, through the tenant's name.
+A separate probe repeated the by-id reads 25 seconds after a delete: still `404`. It also reused the deleted project's and
+boundary's custom ids in another workspace, which worked.
 
 ## What this demo does not show
 
@@ -264,10 +300,10 @@ resumed an earlier run's tenant); the matrix counted them all the same, through 
   `--workspace`. Find it again by `workspace get <tenant id> --by-custom-id`.
 - **End users are actors; bind each to the tenants they belong to.** A person who is a customer of two tenants can be one actor
   with two separate memories, or two actors: either way nothing crosses.
-- **Offboarding is five deletes, not one.** Save the workspace id first. Then: `boundary delete` and `proj delete --workspace <id>`
-  for everything `boundary list` / `proj list --workspace <id>` return (before or after the workspace delete; both work),
-  `workspace delete --confirm <name>`, the tenant's Library files, and actors that belonged only to that tenant. Check each with a
-  read that should now 404 or come back empty.
+- **Offboarding is three deletes.** `workspace delete --confirm <name>`, the tenant's Library files, and the actors that belonged
+  only to that tenant. Check each with a read that should now 404 or come back empty.
+- **Stop calls for a departed tenant yourself.** The Memory Router does not reject a deleted boundary, so the request must not leave
+  your app: turn the tenant off before deleting, and treat a `404` from `boundary get` as "do not answer".
 - **Never pick "the first workspace" from `workspace list`.** It is sorted newest first. Look workspaces up by custom id; for the
   team's own default workspace, use custom id `_sys_default_workspace`.
 
@@ -276,8 +312,6 @@ resumed an earlier run's tenant); the matrix counted them all the same, through 
 - **`this demo needs memorylake workspace delete`**: the installed CLI is older than v20261013; reinstall with the command above.
 - **`DRIVE_ITEM_CONFLICT` on `lib mkdir`**: a folder `mlu-tnt-<tenant>` exists that the demo could not find. Run
   `python3 demo.py cleanup`.
-- **`CUSTOM_ID_CONFLICT` on `boundary create`**: a boundary from an earlier, interrupted offboarding still holds the id. Run
-  `python3 demo.py cleanup` (it sweeps the workspaces recorded in `.memorylake-demo/offboarded.json`).
 - **Facts in Spanish (or another language)**: the extractor sometimes writes facts in another language. Each tenant's markers
   include its own name (Harbor, Kestrel, Nimbus), which survives translation, so the matrix still counts them.
 - **A ✗ in the matrix off the diagonal**: a hit inside one tenant mentions another tenant's marker word. That would be a real
