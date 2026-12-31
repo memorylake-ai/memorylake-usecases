@@ -111,12 +111,37 @@ class CLIError(RuntimeError):
         return any(n.lower() in blob for n in needles)
 
 
-def project_hits_only(args, reply):
+def project_hits_only(cli, args, reply, scoped):
     """`search --projects …` without `--actors` also searches your own actor, i.e. whatever MemoryLake already
-    remembers about you. Those facts are not part of this demo: keep only the hits owned by the projects."""
+    remembers about you. Those facts are not part of this demo and take up places in the top k: drop them, and
+    when that leaves fewer than k hits, ask again for a few more. An account without such facts gets one search."""
     args = [str(a) for a in args]
-    if args[:1] == ["search"] and "--projects" in args and "--actors" not in args and isinstance(reply, dict):
+    if args[:1] != ["search"] or "--projects" not in args or "--actors" in args or not isinstance(reply, dict):
+        return reply
+    kinds = ("documents", "facts", "databases")
+    if "--top-k" not in args:
+        args += ["--top-k", "10"]
+    at = args.index("--top-k") + 1
+    k = ask = int(args[at])
+    while True:
+        found = sum(len(reply.get(x) or []) for x in kinds)
         reply["facts"] = [f for f in reply.get("facts") or [] if (f.get("owner") or {}).get("type") != "actor"]
+        kept = sum(len(reply.get(x) or []) for x in kinds)
+        if kept >= k or found < ask or ask >= 200:
+            break
+        ask = min(200, ask + found - kept + 5)
+        rc, out, _ = cli.raw(*args[:at], str(ask), *args[at + 1:], scoped=scoped, echo=False)
+        try:
+            wider = json.loads(out) if rc == 0 else None
+        except json.JSONDecodeError:
+            wider = None
+        if not isinstance(wider, dict):
+            break
+        reply = wider
+    ranks = sorted(h.get("rank") or 0 for x in kinds for h in reply.get(x) or [])
+    if len(ranks) > k:
+        for x in kinds:
+            reply[x] = [h for h in reply.get(x) or [] if (h.get("rank") or 0) <= ranks[k - 1]]
     return reply
 
 
@@ -165,7 +190,7 @@ class CLI:
         if self.show_json and out.strip():
             emit("json", out.rstrip())
         try:
-            return project_hits_only(args, json.loads(out)) if out.strip() else None
+            return project_hits_only(self, args, json.loads(out), scoped) if out.strip() else None
         except json.JSONDecodeError:
             return out
 
