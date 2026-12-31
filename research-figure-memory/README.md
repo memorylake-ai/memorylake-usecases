@@ -4,6 +4,8 @@ A runnable version of the MemoryLake use case
 [*Research Teams Need Shared Memory, Not Just Shared Documents*](https://www.memorylake.ai/en/usecase/ai-memory-for-research-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
+**Watch it run:** [CLI, 5:29](https://github.com/memorylake-ai/memorylake-usecases/releases/download/research-figure-memory-v2/research-figure-memory-cli-demo.mp4) · [Web, 6:21](https://github.com/memorylake-ai/memorylake-usecases/releases/download/research-figure-memory-v2/research-figure-memory-web-demo.mp4) ([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/research-figure-memory-v2); GitHub serves them as downloads).
+
 **The problem.** A research team saves its published figures into shared memory, so everyone's assistant can answer from them.
 Every bar has its value printed on it. In one figure a region has no bar: too few households answered there to report a
 share. On the page nobody is misled, there is a hole over "Lakeland".
@@ -28,8 +30,8 @@ Asked about Riverside, which has 16.3 printed over its bar:
 Every number is real, none is marked as doubtful, and the answer points the wrong way.
 
 **Marking the empty place is not enough.** Print "no data" where the bar would be and the list has as many entries as
-there are places. The questions about the empty place itself are answered right 15 of 24 times (as published: 9). The
-other four go wrong in 28 of 48 answers: the pairing is still counting, and with two waves the assistant also has to
+there are places. The questions about the empty place itself are answered right 24 of 42 times (as published: 21). The
+other four go wrong in 50 of 84 answers: the pairing is still counting, and with two waves the assistant also has to
 keep track of whose turn it is.
 
 **What holds** is not having to count at all, either of two things:
@@ -39,18 +41,18 @@ keep track of whose turn it is.
 - **The data behind the figure, as a CSV next to it.** MemoryRouter attaches rows such as `Region: Lakeland, Wave: Wave
   2 (2026), Share (%): no data`.
 
-| over 4 runs (72 answers each) | right | wrong | incomplete | no figure |
+| over 7 runs (126 answers each) | right | wrong | incomplete | no figure |
 |---|---|---|---|---|
-| the figures **as published** | **27/72** | 45 | 0 | 0 |
-| the same figures, **the empty place marked** (“no data”, “not asked”) | **35/72** | 37 | 0 | 0 |
-| redrawn as **one row per bar**, name, wave and value in one label | **72/72** | 0 | 0 | 0 |
-| as published **+ the data behind them (CSV)** | **72/72** | 0 | 0 | 0 |
+| the figures **as published** | **45/126** | 81 | 0 | 0 |
+| the same figures, **the empty place marked** (“no data”, “not asked”) | **58/126** | 68 | 0 | 0 |
+| redrawn as **one row per bar**, name, wave and value in one label | **126/126** | 0 | 0 | 0 |
+| as published **+ the data behind them (CSV)** | **126/126** | 0 | 0 | 0 |
 
 *Wrong* = a number printed over another bar, 0% for the empty place, or a number that is nowhere on the figure. Two of the six
 questions ask about the empty places themselves; there the right answer is that there is no figure.
 
 Nothing was missing from memory in the first row either: every value printed on the asked figure was in what
-MemoryRouter attached in 24 of 24 readable checker calls.
+MemoryRouter attached in 42 of 42 readable checker calls.
 
 > **Changed on 2026-12-31.** The first version of this demo (October 2026) measured an index that kept at most 6 of the 20 values
 > printed on a PNG, and recommended wrapping the PNG in a PDF. The index now reads the values from both, so that advice no
@@ -265,29 +267,29 @@ searches only, no model call.
 
 ## Measured
 
-4 runs, 18 answers per boundary per run, 24 checker calls per boundary. Answers from all runs were graded with the final
+7 runs, 18 answers per boundary per run, 42 checker calls per boundary. Answers from all runs were graded with the final
 grading rules.
 
-- **In the index** (4 imports of each figure): as published 72 of 72 printed values, gap marked 72 of 72 printed values,
-  one row per bar 72 of 72 printed values.
-- **How the list was kept, as published**: figure A: names and values taking turns 2×, one run of numbers, one run of
-  names 2×; figure B: names and values taking turns 1×, one run of numbers, one run of names 3×. Right when names and
-  values took turns: 18 of 27. Right when they were in two runs: 9 of 45.
-- **How the list was kept, gap marked**: figure A: one run of numbers, one run of names 4×; figure B: one run of
-  numbers, one run of names 4×. Right when they were in two runs: 35 of 72.
-- **Where the mark lands**: Wave 1's bar stands left of Wave 2's, so "not asked" belongs before 14.7. In 3 of 4 imports
-  the list had it there; in the other 1 it came after, which reads as "14.7 in Wave 1, not asked in Wave 2".
-- **One row per bar**: 8 of 8 imports kept every name in one entry with its value.
-- **What the wrong answers were, as published** (45): 39 with a number printed over another bar, 6 with 0% for the empty
+- **In the index** (7 imports of each figure): as published 126 of 126 printed values, gap marked 126 of 126 printed
+  values, one row per bar 126 of 126 printed values.
+- **How the list was kept, as published**: figure A: names and values taking turns 3×, one run of numbers, one run of
+  names 4×; figure B: names and values taking turns 1×, one run of numbers, one run of names 6×. Right when names and
+  values took turns: 24 of 36. Right when they were in two runs: 21 of 90.
+- **How the list was kept, gap marked**: figure A: one run of numbers, one run of names 7×; figure B: one run of
+  numbers, one run of names 7×. Right when they were in two runs: 58 of 126.
+- **Where the mark lands**: Wave 1's bar stands left of Wave 2's, so "not asked" belongs before 14.7. In 5 of 7 imports
+  the list had it there; in the other 2 it came after, which reads as "14.7 in Wave 1, not asked in Wave 2".
+- **One row per bar**: 14 of 14 imports kept every name in one entry with its value.
+- **What the wrong answers were, as published** (81): 72 with a number printed over another bar, 9 with 0% for the empty
   place.
-- **What the wrong answers were, gap marked** (37): 37 with a number printed over another bar.
-- **Per question, as published**: Q1 3 ✓ 9 ✗, Q2 6 ✓ 6 ✗, Q3 3 ✓ 9 ✗, Q4 6 ✓ 6 ✗, Q5 3 ✓ 9 ✗, Q6 6 ✓ 6 ✗.
-- **Per question, gap marked**: Q1 12 ✓, Q2 12 ✓, Q3 4 ✓ 8 ✗, Q4 4 ✓ 8 ✗, Q5 3 ✓ 9 ✗, Q6 12 ✗.
-- **Per question, one row per bar**: Q1 12 ✓, Q2 12 ✓, Q3 12 ✓, Q4 12 ✓, Q5 12 ✓, Q6 12 ✓.
-- **Per question, figure + CSV**: Q1 12 ✓, Q2 12 ✓, Q3 12 ✓, Q4 12 ✓, Q5 12 ✓, Q6 12 ✓.
-- **The checker**: every value of the asked figure was in what MemoryRouter attached in 24 of 24 (as published), 24 of
-  24 (gap marked), 24 of 24 (one row per bar), 24 of 24 (figure + CSV) readable calls.
-- Each run: 96 MemoryRouter calls, 41,484–43,106 prompt + 10,475–11,023 reply tokens, 3:59 to 4:30 (min:s).
+- **What the wrong answers were, gap marked** (68): 68 with a number printed over another bar.
+- **Per question, as published**: Q1 3 ✓ 18 ✗, Q2 12 ✓ 9 ✗, Q3 3 ✓ 18 ✗, Q4 9 ✓ 12 ✗, Q5 9 ✓ 12 ✗, Q6 9 ✓ 12 ✗.
+- **Per question, gap marked**: Q1 19 ✓ 2 ✗, Q2 21 ✓, Q3 8 ✓ 13 ✗, Q4 7 ✓ 14 ✗, Q5 3 ✓ 18 ✗, Q6 21 ✗.
+- **Per question, one row per bar**: Q1 21 ✓, Q2 21 ✓, Q3 21 ✓, Q4 21 ✓, Q5 21 ✓, Q6 21 ✓.
+- **Per question, figure + CSV**: Q1 21 ✓, Q2 21 ✓, Q3 21 ✓, Q4 21 ✓, Q5 21 ✓, Q6 21 ✓.
+- **The checker**: every value of the asked figure was in what MemoryRouter attached in 42 of 42 (as published), 42 of
+  42 (gap marked), 42 of 42 (one row per bar), 42 of 42 (figure + CSV) readable calls.
+- Each run: 96 MemoryRouter calls, 40,669–43,106 prompt + 10,273–11,023 reply tokens, 3:45 to 4:30 (min:s).
 
 ## Use it in your own app
 
