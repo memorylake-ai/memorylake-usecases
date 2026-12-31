@@ -4,6 +4,9 @@ A runnable version of the MemoryLake use case
 [*Upgrade Your Agent SDK Without Breaking the Memory It Reads*](https://www.memorylake.ai/en/usecase/stable-memory-across-sdk-upgrades-for-agents),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
+**Watch it run:** [CLI, 5:07](https://github.com/memorylake-ai/memorylake-usecases/releases/download/response-chain-memory-v2/response-chain-memory-cli-demo.mp4) · [Web, 6:49](https://github.com/memorylake-ai/memorylake-usecases/releases/download/response-chain-memory-v2/response-chain-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/response-chain-memory-v2); GitHub serves them as downloads).
+
 **The problem.** MemoryRouter sits between your app and the model provider. On every call it reads the request, looks
 up the memory that fits, and attaches it. It can only read what is *in the request*. With Chat Completions, every
 request carries the whole conversation. The OpenAI Responses API offers a shortcut: send `store: true`, then on the
@@ -20,18 +23,18 @@ notes through MemoryRouter: one MemoryLake project holds six notes for each of s
    when it can be delivered
 
 Turn 1 goes out once per order (`store: true`). Turn 2 goes out for every order and every question, four ways, to the
-same model (`gpt-4o-mini`, temperature 0). Totals over 4 runs:
+same model (`gpt-4o-mini`, temperature 0). Totals over 6 runs:
 
 | Turn 2 is sent as | Right | Another customer's answer | No answer |
 |---|---|---|---|
-| **v1**: turn 1 + Packbot's reply + the new message in `input`, with the boundary | **120 / 120** | 0 | 0 |
-| **v2**: only the new message + `previous_response_id`, with the boundary | **47 / 120** | **71** | 2 |
-| **Control**: v2 without the boundary on turn 2 | **120 / 120** | 0 | 0 |
-| **Fix**: v2 with the customer named in the new message | **120 / 120** | 0 | 0 |
+| **v1**: turn 1 + Packbot's reply + the new message in `input`, with the boundary | **180 / 180** | 0 | 0 |
+| **v2**: only the new message + `previous_response_id`, with the boundary | **71 / 180** | **103** | 6 |
+| **Control**: v2 without the boundary on turn 2 | **180 / 180** | 0 | 0 |
+| **Fix**: v2 with the customer named in the new message | **180 / 180** | 0 | 0 |
 
 **Why.** MemoryRouter searches with the only words v2 sends it: "Who do I call if nobody answers?" That fits every
 customer's phone note equally well, so it attaches all six, or for some calls nothing. With all six in front of it, the
-model often picks the wrong one, even though turn 1 is in the provider's chain. Over the same 4 runs, MemoryRouter added notes to 87 of the 120 v2 calls, and 71 of those replies gave another customer's answer. Of the 33 calls it added nothing to, none did.
+model often picks the wrong one, even though turn 1 is in the provider's chain. Over the same 6 runs, MemoryRouter added notes to 129 of the 180 v2 calls, and 103 of those replies gave another customer's answer. Of the 51 calls it added nothing to, none did.
 
 > **Changed on 2027-01-01.** The first version (October 2026) asked one long question, *"What's the gate code for the
 > drop-off, and is there anything I must not put in the box?"*, and got another customer's code for most orders: 18 of 96
@@ -166,18 +169,18 @@ for every v2 call whether notes came:
 
 ## Measured
 
-4 complete runs while building this demo; 120 v2 calls in all.
+6 complete runs while building and recording this demo, including both recordings; 180 v2 calls in all.
 
 | Question, sent the v2 way | Right | Customers whose notes the checker saw, per run |
 |---|---|---|
-| What's the gate code? | 12 / 24 | 0, 6, 6, 0 |
-| Who do I call if nobody answers? | 2 / 24 | 6, 6, 6, 6 |
-| Where does the invoice go? | 4 / 24 | 6, 6, 6, 6 |
-| Which carrier? | 10 / 24 | 6, 5, 6, 6 |
-| When can it be delivered? | 19 / 24 | 0, 0, 6, 6 |
+| What's the gate code? | 19 / 36 | 0, 6, 6, 6, 6, 0 |
+| Who do I call if nobody answers? | 5 / 36 | 6, 6, 6, 6, 6, 6 |
+| Where does the invoice go? | 5 / 36 | 6, 6, 6, 6, 6, 6 |
+| Which carrier? | 13 / 36 | 6, 5, 0, 6, 6, 6 |
+| When can it be delivered? | 29 / 36 | 0, 0, 0, 6, 0, 6 |
 
-- Right answers for v2, run by run: 10, 14, 14, 9 of 30. Which orders go wrong changes from run to run.
-- For v1, the checker saw only Lena Vos's own notes in 20 of 20 calls.
+- Right answers for v2, run by run: 10, 14, 14, 14, 10, 9 of 30. Which orders go wrong changes from run to run.
+- For v1, the checker saw only Lena Vos's own notes in 30 of 30 calls.
 - When MemoryRouter added notes to a v2 call, they cost 153 to 215 more input tokens.
 - One model (`gpt-4o-mini`) was measured for the answers.
 
