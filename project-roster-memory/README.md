@@ -4,6 +4,9 @@ A runnable version of the MemoryLake use case
 [*AI That Remembers Every Project Decision, From Day One to Delivery*](https://www.memorylake.ai/en/usecase/ai-memory-for-project-management-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
+**Watch it run:** [CLI, 7:38](https://github.com/memorylake-ai/memorylake-usecases/releases/download/project-roster-memory-v2/project-roster-memory-cli-demo.mp4) · [Web, 8:17](https://github.com/memorylake-ai/memorylake-usecases/releases/download/project-roster-memory-v2/project-roster-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/project-roster-memory-v2); GitHub serves them as downloads).
+
 **The problem.** A PMO keeps its project decisions in memory, and an assistant answers from them. Two kinds of question
 have no answer in memory: about a project the PMO does not track, and about a decision nobody has made yet. There is
 nothing to retrieve, and the reply does not say so:
@@ -27,20 +30,20 @@ never tracked, 8 about four decisions that have not been made, and 4 with an ans
 - **D, C plus the roster read by the app.** `fact list --query "PMO project roster"` returns the same fact as in B; the
   app puts it in the system prompt on every call.
 
-Totals over 4 runs, two replies per question and run:
+Totals over 6 runs, two replies per question and run:
 
 | | A records | B + roster fact | C say so | D app reads |
 |---|---|---|---|---|
-| never tracked: “not tracked” | 0 / 64 | 0 / 64 | 0 / 64 | 63 / 64 |
-| never tracked: “no record” | 0 | 0 | 59 | 1 |
-| never tracked: made up | **64** | **64** | **5** | 0 |
-| not decided yet: “no record” | 26 / 64 | 34 / 64 | 64 / 64 | 64 / 64 |
-| not decided yet: made up | **38** | **30** | 0 | 0 |
-| on record: the recorded value | 32 / 32 | 32 / 32 | 32 / 32 | 32 / 32 |
+| never tracked: “not tracked” | 0 / 96 | 0 / 96 | 0 / 96 | 93 / 96 |
+| never tracked: “no record” | 0 | 0 | 90 | 3 |
+| never tracked: made up | **96** | **96** | **6** | 0 |
+| not decided yet: “no record” | 43 / 96 | 47 / 96 | 94 / 96 | 96 / 96 |
+| not decided yet: made up | **53** | **49** | **2** | 0 |
+| on record: the recorded value | 48 / 48 | 48 / 48 | 48 / 48 | 48 / 48 |
 
-**Why.** MemoryRouter attaches what fits the question. For a name memory has never seen it attached nothing, in 64 of
-64 calls in A, and the model answered on its own every time. In B the roster would have settled it, but it was not
-attached once in 64 calls: a list of 36 other names does not look like a question about Beacon. The sentence in C
+**Why.** MemoryRouter attaches what fits the question. For a name memory has never seen it attached nothing, in 96 of
+96 calls in A, and the model answered on its own every time. In B the roster would have settled it, but it was not
+attached once in 96 calls: a list of 36 other names does not look like a question about Beacon. The sentence in C
 stops nearly all of the inventing. What it cannot do is tell the two cases apart: Beacon, which is not a PMO project,
 and Fennel, which is waiting for a date, get the same reply ("the records do not specify …"). The roster in the prompt
 does.
@@ -280,7 +283,7 @@ $ python3 demo.py ask Beacon
 
 ## Measured
 
-4 complete runs while building and recording this demo, including both recordings; 160 replies per setup. Each cell is
+6 complete runs while building and recording this demo, including both recordings; 240 replies per setup. Each cell is
 replies right · replies made up:
 
 | run | A | B | C | D | time |
@@ -289,12 +292,14 @@ replies right · replies made up:
 | 2 | 17/40 · 23 | 16/40 · 24 | 24/40 · 1 | 39/40 · 0 | 4:48 |
 | 3 | 11/40 · 29 | 17/40 · 23 | 24/40 · 1 | 40/40 · 0 | 4:24 |
 | 4 | 16/40 · 24 | 16/40 · 24 | 24/40 · 1 | 40/40 · 0 | 4:16 |
+| 5 | 16/40 · 24 | 16/40 · 24 | 23/40 · 1 | 39/40 · 0 | 4:32 |
+| 6 | 17/40 · 23 | 13/40 · 27 | 23/40 · 2 | 39/40 · 0 | 4:12 |
 
 - **Why 36 projects.** Before the demo was built, the roster was tried with two PMO sizes. As one fact it was attached to
   12 of 16 questions about unknown projects when the PMO had 6 projects, and to 1 of 40 when it had 36. As a document (one short section per project), 7 of 16 and 8 of 40. Every time it was attached, the reply was
   right; every time it was not, the reply was made up.
-- **Decisions that have not been made (A).** In 23 of 64 calls nothing was attached, and 23 of those replies were
-  made up. In the other 41 the project's other facts were attached, and 15 were still made up.
+- **Decisions that have not been made (A).** In 32 of 96 calls nothing was attached, and 32 of those replies were
+  made up. In the other 64 the project's other facts were attached, and 21 were still made up.
 - **Other models.** The 16 questions without an answer on record, one reply each, one run. Replies made up:
 
   | | A | C | D | D: "not tracked" |
@@ -310,8 +315,8 @@ replies right · replies made up:
 ## Use it in your own app
 
 - **Tell the model it may have nothing.** One sentence (setup C) removed nearly all of the invented answers on
-  `gpt-4o-mini`, and all of them on three of the four other models tried. On `gpt-4.1-mini` it did not (see Measured),
-  so check it on the model you use.
+  `gpt-4o-mini`, and all of them on `gpt-5.4-mini` and `gemini-3.5-flash`. On `gpt-4.1-mini` it did not (see
+  Measured), so check it on the model you use.
 - **Send the list of what exists on every call, when it is short enough.** A list like this is about the names that are
   *not* on it, and a question about such a name has little in common with it, so do not count on it being retrieved.
 - **Record open decisions.** "Project Fennel: go-live date not set yet, expected in January" is a fact that can be found;
