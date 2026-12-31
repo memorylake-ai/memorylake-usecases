@@ -165,7 +165,7 @@
         <div class="card"><b>expires_at</b><div class="big" style="margin-top:6px">${esc(when(k?.expires_at || e?.expires_at))}</div>
           ${waiting ? `<span class="pill busy"><span class="spinner"></span> ${esc(S.left)} s to go</span>` : ""}</div>
         ${e ? `<div class="card"><b>After expiry</b>${refusal(e.refused)}</div>
-        <div class="card"><b>api-key get</b><div class="big" style="margin-top:6px">${esc(e.status_after)}</div><div class="muted small">the status field does not change at expiry</div></div>` : ""}</div>
+        <div class="card"><b>api-key get</b><div class="big" style="margin-top:6px">${esc(e.status_after)}</div><div class="muted small">${e.status_after === "expired" ? "the server flips the status at expiry" : "the status does not say expired; compare expires_at with the clock"}</div></div>` : ""}</div>
       ${answerCard("Q5")}`;
   }
 

@@ -696,7 +696,8 @@ def expiry_step(cli: CLI, keys: dict, ids: dict, pack: Pack) -> dict:
     got = cli.run("api-key", "get", k["id"])
     status = got.get("status")
     note(f"api-key get {k['id']} → status “{status}”, expires_at {iso(got.get('expires_at'))} "
-         "(the status field does not change at expiry; compare expires_at with the clock)")
+         + ("(the server flips the status at expiry)" if status == "expired"
+            else "(the status does not say expired; compare expires_at with the clock)"))
     forget_key(k["name"])
     ok = refused["refused"] and k.get("worked_before")
     pack.answer("Q5", "yes" if ok else "no",
@@ -707,7 +708,9 @@ def expiry_step(cli: CLI, keys: dict, ids: dict, pack: Pack) -> dict:
                  ev("proj list (after expiry)", f"HTTP {refused['status']} {refused['message']}" if refused["refused"]
                     else "accepted", refused["refused"]),
                  ev(f"api-key get {k['id']}", f"status {status}", None)],
-                "`api-key list` / `get` keep `status: enabled` after expiry — an inventory report must compare "
+                "`api-key get` shows `status: expired` after expiry, so an inventory report can read the status."
+                if status == "expired" else
+                f"`api-key get` still shows `status: {status}` after expiry — an inventory report must compare "
                 "`expires_at` with the clock to show the key as expired.")
     out = dict(id=k["id"], expires_at=exp, refused=refused, status_after=status)
     emit("expire", "", **out)

@@ -123,9 +123,9 @@ $ memorylake api-key create --name mlu-sec-ingest-worker --idempotency-key mlu-s
   · replayed: id 15419 (same key), the secret field is empty — it is shown exactly once
 $ memorylake api-key list
   id     name                        prefix    status   expires_at
-  15423  mlu-sec-contractor-export   466e4fc4  enabled  2026-10-10 10:38:09Z
-  15422  mlu-sec-support-console     5faac23d  enabled  —
-  15419  mlu-sec-ingest-worker       f66bab00  enabled  —
+  15423  mlu-sec-contractor-export   466e4fc4  active   2026-10-10 10:38:09Z
+  15422  mlu-sec-support-console     5faac23d  active   —
+  15419  mlu-sec-ingest-worker       f66bab00  active   —
   · `api-key list` / `get` return no secret — only `key_prefix`
 ```
 
@@ -190,7 +190,7 @@ $ memorylake proj list --workspace ws-…   # as mlu-sec-contractor-export
 $ memorylake proj list --workspace ws-…   # as mlu-sec-contractor-export
   · 3s after expiry: refused — HTTP 401 “API key was rejected by the server (authentication_error): service account has expired”
 $ memorylake api-key get 15423
-  · api-key get 15423 → status “enabled”, expires_at 2026-10-10 10:38:09Z (the status field does not change at expiry; compare expires_at with the clock)
+  · api-key get 15423 → status “expired”, expires_at 2026-10-10 10:38:09Z (the server flips the status at expiry)
 ```
 
 ### 8. Q6 — audit trail (partly)
@@ -265,8 +265,8 @@ secret were refused on the first call each time (0.5–0.9 s after the change); 
 - **One key per integration, named for it.** Revocation and rotation then retire exactly one integration.
 - **Rotate with an idempotency key.** A retried `rotate` or `create` replays the first result instead of minting another key;
   the secret is only in the first reply, so store it before anything else.
-- **Give temporary access an expiry.** `--expires-at` is enforced by the server; your key inventory should compare
-  `expires_at` with the clock, because `status` stays `enabled`.
+- **Give temporary access an expiry.** `--expires-at` is enforced by the server, and `api-key get` then reports
+  `status: expired` (since the December 2026 API change; before it, the status stayed `enabled`).
 - **Say "no" where the answer is no.** Keys are team-wide. If a customer needs credential-level isolation, give that customer
   its own MemoryLake team. Within a team, the scoping is your service's job.
 - **Stamp the writer.** The trace does not say which key made a change; put the integration's name in the fact's
