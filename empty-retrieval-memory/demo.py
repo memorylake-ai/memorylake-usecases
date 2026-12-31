@@ -5,7 +5,7 @@ Larkspur Pay (a fictional payments company) keeps its platform runbooks in share
 project per service. One on-call assistant (an ordinary model call through MemoryRouter with `--boundary`) covers every
 service, so its boundary spans all nine projects.
 
-One question at a time, that works. When many people ask at once, some calls come back with nothing attached (∅), although
+A few questions at a time, that nearly always works. When many people ask at once, some calls come back with nothing attached (∅), although
 the runbook is there and the question names the service, and the reply does not say so. The demo asks thirteen questions
 four ways:
   · quiet hour: 4 calls at a time;

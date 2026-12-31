@@ -4,12 +4,15 @@ A runnable version of the MemoryLake use case
 [*Run Production Agents With Memory Observability You Don't Have to Build*](https://www.memorylake.ai/en/usecase/memory-observability-for-production-agents),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
+**Watch it run:** [CLI, 15:56](https://github.com/memorylake-ai/memorylake-usecases/releases/download/empty-retrieval-memory-v2/empty-retrieval-memory-cli-demo.mp4) · [Web, 17:47](https://github.com/memorylake-ai/memorylake-usecases/releases/download/empty-retrieval-memory-v2/empty-retrieval-memory-web-demo.mp4)
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/empty-retrieval-memory-v2); GitHub serves them as downloads).
+
 **The problem.** Larkspur Pay (a fictional payments company) keeps its platform runbooks in shared memory: fourteen short
 Markdown documents, one MemoryLake project per service. One on-call assistant covers every service, so its boundary spans all
 nine projects. It answers through MemoryRouter: every question is an ordinary model call with `--boundary` added, and
 MemoryRouter attaches the pages that match.
 
-A few questions at a time, that works. When many people ask at once, some calls come back with **nothing attached** (∅),
+A few questions at a time, that nearly always works. When many people ask at once, some calls come back with **nothing attached** (∅),
 although the runbook is there and the question names the service. The reply does not say so. This is what the engineer on
 call reads:
 
@@ -34,14 +37,14 @@ The app can tell them apart, because each MemoryRouter call leaves one trace: `u
 the same call **without** a boundary, nothing was attached. In the last setup the app checks that on every call; on ∅ it runs
 `search --types document --top-k 1` itself, asks again with that page, and labels where the answer came from.
 
-Totals over 3 runs (13 questions, 3 answers each per setup and run; 6 questions have a runbook, 7 do not):
+Totals over 5 runs (13 questions, 3 answers each per setup and run; 6 questions have a runbook, 7 do not):
 
 | Setup | Runbook exists: nothing attached | Runbook exists: right | Told instead | No runbook: says "No record" |
 |---|---|---|---|---|
-| **Quiet hour**: 4 calls at a time | 0/54 | **54/54** | none | 21/63 (✎ 29 invented, ⇄ 13 wrong page) |
-| **Busy hour**: 12 calls at a time, nothing else changed | 44/54 | **10/54** | ✎ 37 invented, 7× "No record" | 11/63 (✎ 45 invented, ⇄ 7 wrong page) |
-| **Busy, stricter prompt** | 45/54 | **8/54** | 46× "No record" | 56/63 (⇄ 7 wrong page) |
-| **Busy, stricter prompt, and the app sees ∅** | 30/54 | **46/54** | ✎ 2 invented, 6× "No record" | 54/63 (⇄ 9 wrong page) |
+| **Quiet hour**: 4 calls at a time | 2/90 | **88/90** | ✎ 2 invented | 35/105 (✎ 50 invented, ⇄ 20 wrong page) |
+| **Busy hour**: 12 calls at a time, nothing else changed | 67/90 | **23/90** | ✎ 54 invented, 13× "No record" | 19/105 (✎ 73 invented, ⇄ 13 wrong page) |
+| **Busy, stricter prompt** | 71/90 | **17/90** | 73× "No record" | 94/105 (⇄ 11 wrong page) |
+| **Busy, stricter prompt, and the app sees ∅** | 55/90 | **78/90** | ✎ 2 invented, 10× "No record" | 90/105 (⇄ 15 wrong page) |
 
 ✎ invented: a rule that is in no runbook. ⇄ wrong page: a name or command out of a page that does not answer the question.
 
@@ -68,7 +71,7 @@ Totals over 3 runs (13 questions, 3 answers each per setup and run; 6 questions 
 git clone https://github.com/memorylake-ai/memorylake-usecases.git
 cd memorylake-usecases/empty-retrieval-memory
 export MEMORYLAKE_API_KEY=sk-...          # logs into an isolated profile under .memorylake-demo/
-python3 demo.py                           # 14 to 15 minutes in our runs
+python3 demo.py                           # 13 to 15 minutes in our runs
 python3 demo.py ask "Who has to sign off before I roll back payments-api?"   # one question, with its source
 python3 demo.py runbooks                  # offline: the runbooks and the questions
 python3 demo.py cleanup                   # delete everything the demo created
@@ -288,19 +291,19 @@ $ memorylake router chat 'Who has to sign off before I roll back payments-api?' 
 
 ## Measured
 
-3 runs. Answers from all runs were graded with the final grading rules.
+5 runs. Answers from all runs were graded with the final grading rules.
 
-- **Covered questions with nothing attached, per run, of 18**: quiet 0 · busy 13 to 17 · busy with the stricter prompt
-  14 to 16 · busy, app sees ∅ 9 to 11. All busy setups together: 119 of 162.
-- **Covered questions right, per run, of 18**: quiet 18 · busy 1 to 5 · busy with the stricter prompt 2 to 4 · busy, app
-  sees ∅ 15 to 16.
-- **The search fallback** ran for 81 answers in the last setup, 30 of them covered questions; 26 of those 30 came out right.
-- **Still wrong in the last setup**: covered questions: Q6 4– 2–∅↻ 2✎∅↻; questions no runbook covers: Q13 6⇄ 3⇄∅↻. Q6 is
-  about the freeze, whose page covers all services; the stricter prompt sometimes makes the model rule that page out
+- **Covered questions with nothing attached, per run, of 18**: quiet 0 to 2 · busy 10 to 17 · busy with the stricter
+  prompt 13 to 16 · busy, app sees ∅ 9 to 13. All busy setups together: 193 of 270.
+- **Covered questions right, per run, of 18**: quiet 16 to 18 · busy 1 to 8 · busy with the stricter prompt 2 to 5 ·
+  busy, app sees ∅ 15 to 17.
+- **The search fallback** ran for 141 answers in the last setup, 55 of them covered questions; 49 of those 55 came out right.
+- **Still wrong in the last setup**: covered questions: Q6 6– 4–∅↻ 2✎∅↻; questions no runbook covers: Q13 10⇄ 5⇄∅↻. Q6
+  is about the freeze, whose page covers all services; the stricter prompt sometimes makes the model rule that page out
   even though it has it. Q13 is a pasted alert that names the service only in a label, and the model used the page it
   was given, the freeze or another service's rollback. The token count cannot show either.
-- **The checker** (4 calls at a time) was handed the right runbook in 36 of 36 calls on covered questions, and nothing
-  in 26 of 42 calls on the others.
+- **The checker** (4 calls at a time) was handed the right runbook in 58 of 60 calls on covered questions, and nothing
+  in 45 of 70 calls on the others.
 - **Why empty?** We measured the first prompt on the 6 covered questions before building. Nine projects under one
   boundary: 0 of 36 calls empty with 4 at a time, 37 of 84 with 12 at a time. The same fourteen runbooks in one project:
   0 of 18 and 0 of 60. Other runs of this demo were using the same account during part of that. In the two bursts we
@@ -310,7 +313,7 @@ $ memorylake router chat 'Who has to sign off before I roll back payments-api?' 
   not what.
 - One model (`gpt-4o-mini`) was measured for the answers. Every reply is printed or in `out/report.json`, so you can
   disagree with the grader.
-- Each run: 247–249 MemoryRouter calls, 41,249–41,839 prompt + 4,388–4,446 reply tokens, 13:32 to 15:16 (min:s).
+- Each run: 247–251 MemoryRouter calls, 40,923–43,629 prompt + 4,157–4,479 reply tokens, 13:12 to 15:16 (min:s).
 
 ## Use it in your own app
 
@@ -318,7 +321,7 @@ $ memorylake router chat 'Who has to sign off before I roll back payments-api?' 
   `prompt_tokens − baseline`. That is your hit rate and your ∅ count; nothing else in the reply carries it.
 - **Treat ∅ as a retrieval event, not as an answer.** Retry, rephrase, or, as here, run your own `search --types document`
   and pass the page in. `observed()` in `demo.py` is about 20 lines.
-- **Test at the traffic you expect.** One question at a time, this setup looks fine.
+- **Test at the traffic you expect.** With a few questions at a time, this setup looks fine.
 - **Keep the number of projects under one boundary small** if you can: with the same fourteen runbooks in a single project,
   none of our calls came back empty (see Measured).
 - **Say in the prompt what each document is about** ("one service each"). Otherwise the page your fallback finds for a real

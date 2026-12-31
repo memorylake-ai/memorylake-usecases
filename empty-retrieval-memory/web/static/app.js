@@ -73,7 +73,7 @@
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
     return `<h1>The on-call assistant says “No record”, and you cannot tell whether that is true.</h1>
       <p class="lead">Larkspur Pay (fictional) keeps fourteen platform runbooks in shared memory, one project per service. One on-call assistant covers every service, so its boundary spans
-      all nine projects. A few questions at a time, that works. When many people ask at once, some calls come back with nothing attached (∅) although the runbook is there, and the reply does not say so.
+      all nine projects. A few questions at a time, that nearly always works. When many people ask at once, some calls come back with nothing attached (∅) although the runbook is there, and the reply does not say so.
       With “Do not guess” in the prompt the model still invents an answer; with a stricter prompt it says “No record”, for a runbook that was not attached and for one that does not exist alike.
       In the last setup the app watches every call's attached tokens: on ∅ it searches the runbooks itself and says where the answer came from.
       It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
