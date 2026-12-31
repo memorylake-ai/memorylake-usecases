@@ -147,9 +147,10 @@ APP = App()
 def data_bundle() -> dict:
     d = demo.load_data()
     return {"company": d["company"], "today": d["today"], "questions": d["questions"], "arms": demo.ARMS,
-            "order": demo.ORDER, "prefix": demo.PREFIX, "slots": d["slots"],
+            "order": demo.ORDER, "mixed": demo.MIXED, "own": demo.OWN, "prefix": demo.PREFIX, "slots": d["slots"],
             "playbooks": {k: dict(label=p["label"], count=len(p["notes"]), sample=p["notes"][:3]) for k, p in d["playbooks"].items()},
-            "clients": [dict(key=c["key"], name=c["name"], where=c["where"], facts=[f["text"] for f in c["facts"]])
+            "clients": [dict(key=c["key"], name=c["name"], where=c["where"], facts=[f["text"] for f in c["facts"]],
+                         own=[f["own"] for f in c["facts"]])
                         for c in d["clients"]]}
 
 

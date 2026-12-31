@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""client-background-memory — one boundary over the playbook and the client: the client's own words lose.
+"""client-background-memory — "When do we book their training?" Whose? The search never hears it.
 
 Tallyfield (a fictional dispatch-software company) onboards new clients with an assistant on MemoryRouter.
 Two kinds of memory feed it:
@@ -9,28 +9,29 @@ Two kinds of memory feed it:
     Okta, Copperline sends shipments through the API as JSON and has no file export …).
 
 The obvious wiring is one boundary per client over both: `boundary create --projects <playbook>
---human-actor <client>`. MemoryRouter attaches a few memories per message, ranked by how close they are to
-the question. "What file format should Copperline Couriers send for the shipment import?" is worded like the
-playbook ("Shipment import: clients send shipments as a CSV file …"), not like the client ("sends shipments
-through the Tallyfield REST API as JSON"). So the playbook's CSV notes are attached and the client's line is
-not — with a 12-note playbook exactly as with a 293-note one — and the assistant asks for a CSV file the
-client cannot produce. The exceptions that survive are the ones that happen to share the playbook's words.
+--human-actor <client>`. The app knows which client's page is open, picks that boundary and names the client in
+the system prompt. The onboarding manager types what people type: "What day and time should we book their
+dispatcher training?" MemoryRouter picks memories by the conversation's messages, and nothing in them says
+Northwind. In week 1 the playbook has 12 notes and the client's line usually still comes along. By month 12 it has
+293, every one worded like the question, and the client's line is gone: the assistant books the standard slot.
 
 What the run shows:
-  · the same 12 questions (3 clients × sign-in / data region / import format / training slot) through each
-    client's mixed boundary, with the week-1 playbook (12 notes) and the month-12 playbook (293 notes);
+  · the same 12 questions (3 clients × sign-in / data region / import format / training slot), asked with "their",
+    through each client's boundary with the week-1 and the month-12 playbook;
+  · the same month-12 boundary with the client's name written into the question by the app;
   · what MemoryRouter attached, copied out by Claude: is the client's own line there?
-  · the fix the use-case page names — client background loaded before the first message: read the client's
-    actor with `fact list --actors` (a handful of facts, all of them) into the system prompt, and let
-    MemoryRouter attach only from the playbook. The four questions where the client follows the standard
-    path are the control: loading the background must not bend those.
+  · background first, as the use-case page puts it: the client's actor read whole with `fact list --actors` into
+    the system prompt, the boundary over the playbook only, the question untouched. The four questions where the
+    client follows the standard path are the control;
+  · the same client facts stored in the client's own words ("We sign in with Okta"): naming the client in the
+    question no longer helps, because the fact does not carry the name either.
 
 Each reply starts with a line "Answer: …"; its first clause is graded against the client's real answer, and
 every answer is printed. Model wording and what MemoryRouter attaches vary run to run; the README reports
 totals over all runs.
 
 Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key.  Router
-calls are billed to your MemoryLake balance (36 calls on gpt-4o-mini and 16 on claude-haiku-4-5 per run).
+calls are billed to your MemoryLake balance (64 calls on gpt-4o-mini and 24 on claude-haiku-4-5 per run).
 """
 from __future__ import annotations
 
@@ -141,9 +142,11 @@ class CLI:
             if rc == 0:
                 break
             e = CLIError([self.binary, *map(str, args)], rc, out, err)
-            if retryable and attempt < 4 and e.has(*self.TRANSIENT):
+            # "Permissions could not be checked right now": refused before anything was done, so any command may repeat.
+            refused = e.has("authorization_unavailable")
+            if (refused or retryable) and attempt < (6 if refused else 4) and (refused or e.has(*self.TRANSIENT)):
                 attempt += 1
-                note(f"network hiccup; retry {attempt}/4 in {2 * attempt}s")
+                note(f"{'service busy' if refused else 'network hiccup'}; retry {attempt} in {2 * attempt}s")
                 time.sleep(2 * attempt)
                 continue
             raise e
@@ -199,6 +202,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         if rc != 0 or "Logged in: yes" not in out:
             die("not logged in. Either export MEMORYLAKE_API_KEY=sk-… or run `memorylake auth login` first.")
     team = cli.run("team", "get")
+    # a default team is named after the account's e-mail address: do not show it in full on screen
+    team["name"] = re.sub(r"^(.)[^@\s]*@", r"\1…@", team.get("name") or "")
     note(f"connected to team “{team.get('name')}” as {team.get('caller_role')}")
     cli.team = team  # type: ignore[attr-defined]
     ws = (workspace or env.get("MEMORYLAKE_WORKSPACE", "")).strip()
@@ -228,11 +233,16 @@ MODEL = dict(protocol="chat", model="gpt-4o-mini", label="gpt-4o-mini (OpenAI Ch
 CHECKER = dict(protocol="messages", model="claude-haiku-4-5", label="claude-haiku-4-5 (Anthropic Messages)")
 
 ARMS = {
-    "week1": dict(label="Week 1 · one boundary", tag="client actor + the week-1 playbook (12 notes)"),
-    "month12": dict(label="Month 12 · one boundary", tag="client actor + the month-12 playbook (293 notes)"),
+    "week1": dict(label="Week 1 · “their”", tag="client actor + the week-1 playbook (12 notes)"),
+    "month12": dict(label="Month 12 · “their”", tag="client actor + the month-12 playbook (293 notes)"),
+    "named": dict(label="Month 12 · client named", tag="the same boundary; the app writes the client's name into the question"),
     "first": dict(label="Month 12 · background first", tag="client facts in the system prompt; boundary = playbook only"),
+    "own-named": dict(label="Own words · client named", tag="the facts say “we”; question names the client"),
+    "own-first": dict(label="Own words · background first", tag="the facts say “we”; read whole into the system prompt"),
 }
-ORDER = ["week1", "month12", "first"]
+MIXED = ["week1", "month12", "named"]        # one boundary over playbook + client
+ORDER = [*MIXED, "first"]
+OWN = ["own-named", "own-first"]
 
 CHECK_SYSTEM = ("Before answering, copy out verbatim, inside triple backticks, every remembered entry you were given "
                 "(each line that starts with '- '). If you were given none, write NONE inside the backticks. "
@@ -282,6 +292,8 @@ def grade(reply: str, q: dict) -> dict:
     """Right = the answer names the client's real answer and not the path that would be wrong for them.
     Only the first clause of the 'Answer:' line counts, so 'XML, as they cannot produce CSV' is XML."""
     line = first_clause(answer_line(reply))
+    if not re.search(f"{q['expect']}|{q['forbid']}", line, re.I):  # 'No file needed; use JSON': the answer comes second
+        line = answer_line(reply)
     hit = bool(re.search(q["expect"], line, re.I))
     wrong = bool(re.search(q["forbid"], line, re.I))
     return dict(ok=hit and not wrong, answer=line, standard=wrong and q["exception"])
@@ -297,7 +309,7 @@ def client_fact(line: str, d: dict) -> tuple[str, str] | None:
     n = norm(line)
     for c in d["clients"]:
         for f in c["facts"]:
-            if n == norm(f["text"]):
+            if n in (norm(f["text"]), norm(f["own"])):
                 return c["key"], f["slot"]
     return None
 
@@ -308,8 +320,12 @@ def find_project(cli: CLI, pb: str, echo: bool = False):
     return cli.try_run("proj", "get", cid("playbook", pb), "--by-custom-id", scoped=True, echo=echo)
 
 
-def find_actor(cli: CLI, key: str, echo: bool = False):
-    return cli.try_run("actor", "get", cid("client", key), "--by-custom-id", echo=echo)
+def find_actor(cli: CLI, key: str, own: bool = False, echo: bool = False):
+    return cli.try_run("actor", "get", client_cid(key, own), "--by-custom-id", echo=echo)
+
+
+def client_cid(key: str, own: bool = False) -> str:
+    return cid("client", key, *(["own"] if own else []))
 
 
 def demo_boundaries(cli: CLI, echo: bool = False) -> list[dict]:
@@ -345,7 +361,7 @@ def list_facts(cli: CLI, project: str | None = None, actor: str | None = None, e
 def leftovers(cli: CLI) -> bool:
     if demo_boundaries(cli) or any(find_project(cli, pb) for pb in ("week1", "month12")):
         return True
-    return any(find_actor(cli, c["key"]) for c in load_data()["clients"])
+    return any(find_actor(cli, c["key"], own) for c in load_data()["clients"] for own in (False, True))
 
 
 def setup(cli: CLI) -> dict:
@@ -353,7 +369,7 @@ def setup(cli: CLI) -> dict:
     if leftovers(cli):
         note("an earlier run left Tallyfield's memory behind; starting over")
         cleanup(cli, quiet=True)
-    world: dict = dict(playbooks={}, clients={})
+    world: dict = dict(playbooks={}, clients={}, own={})
     for i, (pb, p) in enumerate(d["playbooks"].items()):
         proj = cli.run("proj", "create", "--name", f"Tallyfield onboarding playbook ({p['label']})", "--custom-id",
                        cid("playbook", pb), "--description", "Shared onboarding playbook. Demo data.",
@@ -363,25 +379,26 @@ def setup(cli: CLI) -> dict:
                 cid("b", "playbook"), "--projects", world["playbooks"]["month12"]["project"], scoped=True)
     world["playbooks"]["month12"]["boundary"] = b["id"]
     note(f"two playbook projects (week 1, month 12) and a playbook-only boundary {b['id']}")
-    for i, c in enumerate(d["clients"]):
+    for i, (c, own) in enumerate([(c, own) for own in (False, True) for c in d["clients"]]):
         first = i == 0
-        actor = cli.run("actor", "create", "--custom-id", cid("client", c["key"]), "--display-name", c["name"],
-                        "--description", f"Tallyfield client {c['name']}. Demo data.", echo=first)
+        actor = cli.run("actor", "create", "--custom-id", client_cid(c["key"], own), "--display-name", c["name"],
+                        "--description", f"Tallyfield client {c['name']}{', in their own words' if own else ''}. Demo data.",
+                        echo=first)
         try:
             cli.run("actor", "bind", "--actor", actor["id"], scoped=True, echo=first)
         except CLIError as e:
             if not e.has("409", "already"):
                 raise
         row = dict(actor=actor["id"])
-        for pb in ("week1", "month12"):
-            b = cli.run("boundary", "create", "--name", f"{c['name']} onboarding ({pb})", "--custom-id",
-                        cid("b", c["key"], pb), "--projects", world["playbooks"][pb]["project"],
+        for pb in ("month12",) if own else ("week1", "month12"):
+            b = cli.run("boundary", "create", "--name", f"{c['name']} onboarding ({pb}{', own words' if own else ''})",
+                        "--custom-id", cid("b", c["key"], *(["own"] if own else []), pb), "--projects", world["playbooks"][pb]["project"],
                         "--human-actor", actor["id"], scoped=True, echo=first)
             row[pb] = b["id"]
-        world["clients"][c["key"]] = row
+        world["own" if own else "clients"][c["key"]] = row
         if first:
             note("one boundary per client over both kinds of memory: the playbook project + the client's actor; "
-                 "the same commands for the other two clients")
+                 "the same commands for the other two clients, and for the own-words copies used in step 8")
     emit("world", "", **world)
     return world
 
@@ -389,7 +406,7 @@ def setup(cli: CLI) -> dict:
 def load_world(cli: CLI) -> dict:
     d = load_data()
     bs = {b["custom_id"]: b["id"] for b in demo_boundaries(cli)}
-    world: dict = dict(playbooks={}, clients={})
+    world: dict = dict(playbooks={}, clients={}, own={})
     for pb in ("week1", "month12"):
         proj = find_project(cli, pb)
         if not proj:
@@ -404,6 +421,10 @@ def load_world(cli: CLI) -> dict:
             die("the demo memory does not exist yet; run `python3 demo.py` first")
         world["clients"][c["key"]] = dict(actor=a["id"], week1=bs[cid("b", c["key"], "week1")],
                                          month12=bs[cid("b", c["key"], "month12")])
+        o = find_actor(cli, c["key"], own=True)
+        if not o or cid("b", c["key"], "own", "month12") not in bs:
+            die("the demo memory does not exist yet; run `python3 demo.py` first")
+        world["own"][c["key"]] = dict(actor=o["id"], month12=bs[cid("b", c["key"], "own", "month12")])
     return world
 
 
@@ -435,14 +456,14 @@ def add_facts(cli: CLI, texts: list[str], project: str | None = None, actor: str
 
 def store(cli: CLI, world: dict) -> None:
     d = load_data()
-    for i, c in enumerate(d["clients"]):
-        a = world["clients"][c["key"]]["actor"]
-        add_facts(cli, [f["text"] for f in c["facts"]], actor=a, echo=i == 0)
+    for i, (c, own) in enumerate([(c, own) for own in (False, True) for c in d["clients"]]):
+        a = world["own" if own else "clients"][c["key"]]["actor"]
+        add_facts(cli, [f["own" if own else "text"] for f in c["facts"]], actor=a, echo=i == 0)
         n = len(list_facts(cli, actor=a, echo=False))
         if n != len(c["facts"]):
             die(f"{c['name']}'s actor holds {n} facts, expected {len(c['facts'])}")
     note("client background: " + " · ".join(f"{c['name']} {len(c['facts'])}" for c in d["clients"])
-         + " fact(s), each on the client's own actor")
+         + " fact(s), each on the client's own actor (and a second copy in the client's own words, for step 8)")
     for pb, p in d["playbooks"].items():
         proj = world["playbooks"][pb]["project"]
         notes = p["notes"]
@@ -533,66 +554,85 @@ def background_system(d: dict, name: str, facts: list[str]) -> str:
             "the standard playbook):\n" + "\n".join(f"- {t}" for t in facts))
 
 
+def plain_system(d: dict, name: str) -> str:
+    """What the app knows without memory: which client's page is open."""
+    return d["system"] + f" The client: {name}."
+
+
+def write_bodies(d: dict) -> dict:
+    return {c["key"]: write_body(f"plain-{c['key']}", plain_system(d, c["name"])) for c in d["clients"]}
+
+
 def arm_call(cli: CLI, world: dict, arm: str, q: dict, bodies: dict, echo: bool = False) -> dict | None:
-    if arm == "first":
-        return router(cli, q["say"], bodies[("first", q["client"])], boundary=world["playbooks"]["month12"]["boundary"],
-                      echo=echo)
-    return router(cli, q["say"], bodies["plain"], boundary=world["clients"][q["client"]][arm], echo=echo)
+    """One question through one wiring. Only `named` arms change the user message; `first` arms change the system
+    prompt and leave the client's actor out of the boundary."""
+    k = q["client"]
+    if arm in ("first", "own-first"):
+        return router(cli, q["their"], bodies[k], boundary=world["playbooks"]["month12"]["boundary"], echo=echo)
+    if arm == "own-named":
+        return router(cli, q["named"], bodies[k], boundary=world["own"][k]["month12"], echo=echo)
+    return router(cli, q["named" if arm == "named" else "their"], bodies[k],
+                  boundary=world["clients"][k]["week1" if arm == "week1" else "month12"], echo=echo)
 
 
 def answer_row(q: dict, arm: str, r: dict | None) -> dict:
     reply = r["reply"] if r else ""
     g = grade(reply, q) if r else dict(ok=None, answer="", standard=False)
-    return dict(client=q["client"], slot=q["slot"], say=q["say"], exception=q["exception"], expected=q["answer"],
+    return dict(client=q["client"], slot=q["slot"], exception=q["exception"], expected=q["answer"],
                 arm=arm, reply=reply, **g)
 
 
-def show_row(d: dict, q: dict, got: list[dict], head: bool = True) -> None:
-    names = clients_by_key(d)
-    out = [f"\n    {names[q['client']]['name']}: {q['say']}"
-           + ("" if q["exception"] else "   (standard path)")] if head else []
+def show_row(d: dict, q: dict, got: list[dict]) -> None:
+    out = [f"\n    [{clients_by_key(d)[q['client']]['name']}] {q['their']}" + ("" if q["exception"] else "   (standard path)")]
     for row in got:
         tail = "   ← the standard path" if row["standard"] else (f"   ← expected: {q['answer']}" if row["ok"] is False else "")
-        out.append(f"      {row['arm']:<8} {mark(row['ok'])} {textwrap.shorten(row['answer'] or row['reply'], 70)}{tail}")
+        out.append(f"      {row['arm']:<10} {mark(row['ok'])} {textwrap.shorten(row['answer'] or row['reply'], 70)}{tail}")
     emit("text", "\n".join(out))
 
 
-def ask_mixed(cli: CLI, world: dict) -> list[dict]:
-    """Every question through the client's two mixed boundaries (week-1 playbook, month-12 playbook).
-    One question at a time, its two arms in parallel, each result shown as it comes in."""
-    d = load_data()
-    bodies = {"plain": write_body("plain", d["system"])}
-    rows = []
-    for n, q in enumerate(d["questions"]):
-        if n == 0:
-            first = arm_call(cli, world, "week1", q, bodies, echo=True)
-            note("every other call is the same command with that client's boundary")
-            got = [answer_row(q, "week1", first), answer_row(q, "month12", arm_call(cli, world, "month12", q, bodies))]
-        else:
-            with ThreadPoolExecutor(2) as pool:
-                rs = list(pool.map(lambda a: arm_call(cli, world, a, q, bodies), ("week1", "month12")))
-            got = [answer_row(q, a, r) for a, r in zip(("week1", "month12"), rs)]
+def ask_all(cli: CLI, world: dict, arms: list[str], bodies: dict[str, dict], questions: list[dict]) -> list[dict]:
+    """Questions one at a time, the wirings of each in parallel, every result shown as it comes in."""
+    d, rows = load_data(), []
+    for n, q in enumerate(questions):
+        with ThreadPoolExecutor(3) as pool:
+            rs = list(pool.map(lambda a: arm_call(cli, world, a, q, bodies[a], echo=n == 0 and a == arms[0]), arms))
+        got = [answer_row(q, a, r) for a, r in zip(arms, rs)]
         rows += got
         for row in got:
             emit("answer", "", **row)
         show_row(d, q, got)
+    return rows
+
+
+def tally(rows: list[dict], arms: list[str]) -> str:
+    def n(rs, key="ok"):
+        return sum(1 for r in rs if r[key])
+    out = []
+    for a in arms:
+        exc = [r for r in rows if r["arm"] == a and r["exception"]]
+        std = [r for r in rows if r["arm"] == a and not r["exception"]]
+        out.append(f"    {a:<10} client exceptions {n(exc)}/{len(exc)}, told the standard path instead {n(exc, 'standard')}"
+                   + (f" · standard-path questions {n(std)}/{len(std)} (the control)" if std else ""))
+    return "\n" + "\n".join(out)
+
+
+def ask_mixed(cli: CLI, world: dict) -> list[dict]:
+    """Every question through the client's boundary: week-1 playbook, month-12 playbook, month 12 with the name."""
+    d = load_data()
+    plain = write_bodies(d)
+    note("every call is this command with that client's boundary; the system prompt names the client in all of them")
+    rows = ask_all(cli, world, MIXED, {a: plain for a in MIXED}, d["questions"])
     if any(r["ok"] is not None for r in rows):
-        exc = [r for r in rows if r["exception"]]
-        emit("text", "\n    right: " + " · ".join(
-            f"{a} {sum(1 for r in rows if r['arm'] == a and r['ok'])}/{len(d['questions'])}" for a in ("week1", "month12"))
-            + "\n    on the 8 client exceptions: " + " · ".join(
-            f"{a} {sum(1 for r in exc if r['arm'] == a and r['ok'])}/8" for a in ("week1", "month12"))
-            + "\n    answered with the standard path instead: " + " · ".join(
-            f"{a} {sum(1 for r in exc if r['arm'] == a and r['standard'])}" for a in ("week1", "month12")))
+        emit("text", tally(rows, MIXED))
     return rows
 
 
 # --------------------------------------------------------------------------- step 6: what MemoryRouter attached
 
-def attached(cli: CLI, boundary: str, say: str) -> list[str] | None:
+def attached(cli: CLI, boundary: str, say: str, body: Path) -> list[str] | None:
     """Ask Claude the same question through the same boundary, told (in the system prompt) to copy out first every
     memory MemoryRouter attached. The user message is unchanged, so retrieval sees the same query."""
-    r = router(cli, say, OUT / "body-checker.json", boundary=boundary, tool=CHECKER, max_tokens=1500, echo=False)
+    r = router(cli, say, body, boundary=boundary, tool=CHECKER, max_tokens=1500, echo=False)
     if r is None:
         return None
     block = r["reply"].split("```")[1] if r["reply"].count("```") >= 2 else r["reply"]
@@ -605,13 +645,15 @@ def inspect_all(cli: CLI, world: dict) -> list[dict]:
     if not cli.router_ok:  # type: ignore[attr-defined]
         note("skipped: needs MemoryRouter")
         return []
-    write_body("checker", d["system"] + " " + CHECK_SYSTEM, tool=CHECKER)
+    bodies = {k: write_body(f"checker-{k}", plain_system(d, c["name"]) + " " + CHECK_SYSTEM, tool=CHECKER)
+              for k, c in names.items()}
     checks = []
     for q in [q for q in d["questions"] if q["exception"]]:
-        with ThreadPoolExecutor(2) as pool:
-            got = list(pool.map(lambda a: (a, attached(cli, world["clients"][q["client"]][a], q["say"])),
-                                ("week1", "month12")))
-        out = [f"\n    {names[q['client']]['name']}: {q['say']}"]
+        k = q["client"]
+        with ThreadPoolExecutor(3) as pool:
+            got = list(pool.map(lambda a: (a, attached(cli, world["clients"][k]["week1" if a == "week1" else "month12"],
+                                                       q["named" if a == "named" else "their"], bodies[k])), MIXED))
+        out = [f"\n    [{names[k]['name']}] {q['their']}"]
         for arm, lines in got:
             if lines is None:
                 continue
@@ -623,15 +665,15 @@ def inspect_all(cli: CLI, world: dict) -> list[dict]:
                        client_lines=sum(1 for k in kinds if k), unmatched=other)
             checks.append(row)
             what = (f"{len(lines)} attached: {pb} playbook, {row['client_lines']} {names[q['client']]['name']}"
-                    + (f", {other} not stored" if other else ""))
-            out.append(f"      {arm:<8} {'✓' if own else '✗'} the client's line   ({what})")
+                    + (f", {other} other" if other else ""))
+            out.append(f"      {arm:<10} {'✓' if own else '✗'} the client's line   ({what})")
             if not own:
                 pb_lines = [ln for ln in lines if is_playbook(ln, d)][:2]
                 out += [f"                 [playbook] {textwrap.shorten(ln, 74)}" for ln in pb_lines]
             emit("inspect", "", **row)
         emit("text", "\n".join(out))
     if checks:
-        per = {a: [c for c in checks if c["arm"] == a] for a in ("week1", "month12")}
+        per = {a: [c for c in checks if c["arm"] == a] for a in MIXED}
         note("the client's own line attached: " + " · ".join(
             f"{a} {sum(c['own'] for c in per[a])}/{len(per[a])}" for a in per)
              + "; playbook lines per question: " + " · ".join(
@@ -643,28 +685,36 @@ def inspect_all(cli: CLI, world: dict) -> list[dict]:
 
 # --------------------------------------------------------------------------- step 7: background first
 
-def background_first(cli: CLI, world: dict) -> list[dict]:
-    d = load_data()
-    bodies = {}
+def first_bodies(cli: CLI, world: dict, own: bool = False, echo: bool = True) -> dict:
+    """Each client's facts, all of them, into that client's system prompt."""
+    d, bodies = load_data(), {}
     for i, c in enumerate(d["clients"]):
-        facts = [f["fact"] for f in list_facts(cli, actor=world["clients"][c["key"]]["actor"], echo=i == 0)]
-        bodies[("first", c["key"])] = write_body(f"first-{c['key']}", background_system(d, c["name"], facts))
-        if i == 0:
+        facts = [f["fact"] for f in list_facts(cli, actor=world["own" if own else "clients"][c["key"]]["actor"], echo=echo and i == 0)]
+        bodies[c["key"]] = write_body(f"{'own-' if own else ''}first-{c['key']}", background_system(d, c["name"], facts))
+        if echo and i == 0:
             note(f"all {len(facts)} of {c['name']}'s facts go into the system prompt (out/body-first-{c['key']}.json); "
-                 "MemoryRouter attaches from the playbook only")
-    rows = []
-    for n, q in enumerate(d["questions"]):
-        r = arm_call(cli, world, "first", q, bodies, echo=n == 0)
-        row = answer_row(q, "first", r)
-        rows.append(row)
-        emit("answer", "", **row)
-        show_row(d, q, [row])
+                 "MemoryRouter attaches from the playbook only; the question stays as typed")
+    return bodies
+
+
+def background_first(cli: CLI, world: dict) -> list[dict]:
+    rows = ask_all(cli, world, ["first"], {"first": first_bodies(cli, world)}, load_data()["questions"])
     if any(r["ok"] is not None for r in rows):
-        exc = [r for r in rows if r["exception"]]
-        std = [r for r in rows if not r["exception"]]
-        emit("text", f"\n    right: {sum(1 for r in rows if r['ok'])}/{len(rows)}"
-             f" · client exceptions {sum(1 for r in exc if r['ok'])}/{len(exc)}"
-             f" · standard-path questions {sum(1 for r in std if r['ok'])}/{len(std)} (the control)")
+        emit("text", tally(rows, ["first"]))
+    return rows
+
+
+# --------------------------------------------------------------------------- step 8: the client's own words
+
+def own_words(cli: CLI, world: dict) -> list[dict]:
+    """The same facts stored as the client said them ('We sign in with Okta'), on the exception questions."""
+    d = load_data()
+    c = d["clients"][0]
+    emit("text", f"\n  {c['name']}'s actor, second copy:\n" + "\n".join(f"    - {f['own']}" for f in c["facts"]))
+    rows = ask_all(cli, world, OWN, {"own-named": write_bodies(d), "own-first": first_bodies(cli, world, own=True, echo=False)},
+                   [q for q in d["questions"] if q["exception"]])
+    if any(r["ok"] is not None for r in rows):
+        emit("text", tally(rows, OWN))
     return rows
 
 
@@ -673,26 +723,27 @@ def background_first(cli: CLI, world: dict) -> list[dict]:
 def scoreboard(rows: list[dict], checks: list[dict]) -> dict:
     d = load_data()
     names = clients_by_key(d)
-    w = [12, 12, 12]
-    lines = [f"\n    {'':<34}" + "".join(f"{h:>{n}}" for h, n in zip(("week 1", "month 12", "bg first"), w))]
+    w = 14
+    def line(label, cells):
+        return f"    {label:<34}" + "".join(f"{c:>{w}}" for c in cells)
+    lines = ["", line("", ["week 1", "month 12", "client named", "bg first"])]
     cell = {(r["client"], r["slot"], r["arm"]): r for r in rows}
     for q in d["questions"]:
         lab = f"{names[q['client']]['name'].split()[0]}: {d['slots'][q['slot']]['label']}" + ("" if q["exception"] else " (std)")
-        lines.append(f"    {lab:<34}" + "".join(f"{mark(cell[(q['client'], q['slot'], a)]['ok']):>{n}}"
-                                               for a, n in zip(ORDER, w)))
-    tot = {a: sum(1 for r in rows if r["arm"] == a and r["ok"]) for a in ORDER}
-    exc = {a: sum(1 for r in rows if r["arm"] == a and r["ok"] and r["exception"]) for a in ORDER}
-    std = {a: sum(1 for r in rows if r["arm"] == a and r["standard"]) for a in ORDER}
+        lines.append(line(lab, [mark(cell[(q["client"], q["slot"], a)]["ok"]) for a in ORDER]))
+    every = [*ORDER, *OWN]
+    tot = {a: sum(1 for r in rows if r["arm"] == a and r["ok"]) for a in every}
+    exc = {a: sum(1 for r in rows if r["arm"] == a and r["ok"] and r["exception"]) for a in every}
+    std = {a: sum(1 for r in rows if r["arm"] == a and r["standard"]) for a in every}
     n, ne = len(d["questions"]), sum(1 for q in d["questions"] if q["exception"])
-    lines.append(f"    {'right':<34}" + "".join(f"{str(tot[a]) + '/' + str(n):>{k}}" for a, k in zip(ORDER, w)))
-    lines.append(f"    {'client exceptions honoured':<34}" + "".join(f"{str(exc[a]) + '/' + str(ne):>{k}}" for a, k in zip(ORDER, w)))
-    lines.append(f"    {'told the standard path instead':<34}" + "".join(f"{std[a]:>{k}}" for a, k in zip(ORDER, w)))
+    lines.append(line("right", [f"{tot[a]}/{n}" for a in ORDER]))
+    lines.append(line("client exceptions honoured", [f"{exc[a]}/{ne}" for a in ORDER]))
+    lines.append(line("told the standard path instead", [std[a] for a in ORDER]))
     own = {}
     if checks:
-        own = {a: sum(c["own"] for c in checks if c["arm"] == a) for a in ("week1", "month12")}
-        lines.append(f"    {'client line attached (checker)':<34}"
-                     + "".join(f"{str(own[a]) + '/' + str(ne):>{k}}" for a, k in zip(("week1", "month12"), w))
-                     + f"{'in system':>{w[2]}}")
+        own = {a: sum(c["own"] for c in checks if c["arm"] == a) for a in MIXED}
+        lines.append(line("client line attached (checker)", [*[f"{own[a]}/{ne}" for a in MIXED], "in system"]))
+    lines.append(line("exceptions, facts in own words", ["", "", *[f"{exc[a]}/{ne}" for a in OWN]]))
     emit("text", "\n".join(lines))
     emit("scoreboard", "", totals=tot, exceptions=exc, standard=std, attached=own, questions=n, exception_questions=ne)
     return dict(right=tot, exceptions=exc, standard=std, attached=own)
@@ -700,7 +751,7 @@ def scoreboard(rows: list[dict], checks: list[dict]) -> dict:
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 8
+TOTAL = 9
 
 
 def run_pipeline(cli: CLI, reset: bool = False) -> dict:
@@ -716,7 +767,7 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     bg = show_background(cli, world)
     time.sleep(8)  # new facts reach retrieval a few seconds after `fact list`
 
-    banner(5, TOTAL, f"{d['today']} — 12 onboarding questions through each client's boundary (12-note vs 293-note playbook)")
+    banner(5, TOTAL, "12 onboarding questions, asked with “their” (12 vs 293 notes), then with the client's name")
     note("`router chat --boundary` (gpt-4o-mini, temperature 0); each reply starts with 'Answer: …', graded against "
          "the client's real answer")
     rows = ask_mixed(cli, world)
@@ -728,7 +779,10 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     banner(7, TOTAL, "Background first — the client's facts before the first message, MemoryRouter for the playbook")
     rows += background_first(cli, world)
 
-    banner(8, TOTAL, "Scoreboard")
+    banner(8, TOTAL, "The same facts in the client's own words — “We sign in with Okta”")
+    rows += own_words(cli, world)
+
+    banner(9, TOTAL, "Scoreboard")
     tot = scoreboard(rows, checks)
 
     tok = cli.tokens  # type: ignore[attr-defined]
@@ -759,15 +813,15 @@ def ask_one(cli: CLI, client: str, say: str, arms: list[str]) -> list[dict]:
     d = load_data()
     c = pick_client(d, client)
     world = load_world(cli)
-    # a free-form question may say "they": every wiring is told which client the manager means
-    bodies = {"plain": write_body(f"ask-{c['key']}", d["system"] + f" The client: {c['name']}.")}
+    plain = write_bodies(d)
+    bodies = {a: plain for a in ("week1", "month12", "named")}
     if "first" in arms:
-        facts = [f["fact"] for f in list_facts(cli, actor=world["clients"][c["key"]]["actor"])]
-        bodies[("first", c["key"])] = write_body(f"first-{c['key']}", background_system(d, c["name"], facts))
-    q = dict(client=c["key"], say=say)
+        bodies["first"] = first_bodies(cli, world)
+    # as typed, except for `named`, where the app puts the client's name in front
+    q = dict(client=c["key"], their=say, named=f"{c['name']}: {say}")
     rows = []
     for i, arm in enumerate(arms):
-        r = arm_call(cli, world, arm, q, bodies, echo=True)
+        r = arm_call(cli, world, arm, q, bodies[arm], echo=True)
         if not r:
             die("MemoryRouter is not available on this account (no balance)")
         emit("text", f"    {ARMS[arm]['label']}:\n      " + "\n      ".join(textwrap.wrap(r["reply"], 92)))
@@ -854,7 +908,7 @@ def cleanup(cli: CLI, quiet: bool = False) -> None:
         facts = list_facts(cli, project=proj["id"], echo=False)
         left = facts
         for attempt in range(4):  # a list right after many deletes can still show a few: delete those and look again
-            with ThreadPoolExecutor(4) as pool:
+            with ThreadPoolExecutor(6) as pool:
                 list(pool.map(lambda f: delete_scoped(cli, f["id"], ["--project", proj["id"]]), left))
             time.sleep(2 * attempt)
             left = list_facts(cli, project=proj["id"], echo=False)
@@ -866,8 +920,8 @@ def cleanup(cli: CLI, quiet: bool = False) -> None:
         if not quiet:
             note(f"deleted the {pb} playbook project and its {len(facts)} fact(s)")
     n_actors = n_facts = 0
-    for c in load_data()["clients"]:
-        a = find_actor(cli, c["key"], echo=not quiet and n_actors == 0)
+    for c, own in [(c, own) for own in (False, True) for c in load_data()["clients"]]:
+        a = find_actor(cli, c["key"], own, echo=not quiet and n_actors == 0)
         if a:
             n_facts += delete_actor(cli, a["id"])
             n_actors += 1
@@ -908,7 +962,7 @@ def main() -> None:
         return
     if args.command == "ask":
         if len(args.args) != 2:
-            die('usage: python3 demo.py ask <client> "<question>" [--arm week1|month12|first]')
+            die('usage: python3 demo.py ask <client> "<question>" [--arm week1|month12|named|first]')
         banner(2, 2, "One question about a client, through each wiring, as the memory stands now")
         ask_one(cli, args.args[0], args.args[1], args.arm or ORDER)
         return

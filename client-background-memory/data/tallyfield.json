@@ -5,19 +5,23 @@
  "slots": {
   "sso": {
    "label": "sign-in",
-   "say": "Which identity provider should {name}'s staff sign in with?"
+   "their": "Which identity provider should their staff sign in with?",
+   "named": "Which identity provider should {name}'s staff sign in with?"
   },
   "region": {
    "label": "data region",
-   "say": "Which data region should {name}'s workspace be created in?"
+   "their": "Which data region should their workspace be created in?",
+   "named": "Which data region should {name}'s workspace be created in?"
   },
   "import": {
    "label": "import format",
-   "say": "What file format should {name} send for the shipment import?"
+   "their": "What file format should they send for the shipment import?",
+   "named": "What file format should {name} send for the shipment import?"
   },
   "training": {
    "label": "training slot",
-   "say": "What day and time should we book {name}'s dispatcher training?"
+   "their": "What day and time should we book their dispatcher training?",
+   "named": "What day and time should we book {name}'s dispatcher training?"
   }
  },
  "clients": [
@@ -28,19 +32,23 @@
    "facts": [
     {
      "slot": "sso",
-     "text": "Northwind Freight signs in with Okta; they have no Azure AD (Entra ID) tenant."
+     "text": "Northwind Freight signs in with Okta; they have no Azure AD (Entra ID) tenant.",
+     "own": "We sign in with Okta; we have no Azure AD (Entra ID) tenant."
     },
     {
      "slot": "region",
-     "text": "Northwind Freight's contract requires all of their data to stay in the EU, in the Frankfurt (eu-central-1) region."
+     "text": "Northwind Freight's contract requires all of their data to stay in the EU, in the Frankfurt (eu-central-1) region.",
+     "own": "Our contract requires all of our data to stay in the EU, in the Frankfurt (eu-central-1) region."
     },
     {
      "slot": "import",
-     "text": "Northwind Freight can only export shipments from their ERP as XML; they cannot produce CSV files."
+     "text": "Northwind Freight can only export shipments from their ERP as XML; they cannot produce CSV files.",
+     "own": "We can only export shipments from our ERP as XML; we cannot produce CSV files."
     },
     {
      "slot": "training",
-     "text": "Northwind Freight's dispatchers work night shifts, so their training must start after 18:00 Hamburg time."
+     "text": "Northwind Freight's dispatchers work night shifts, so their training must start after 18:00 Hamburg time.",
+     "own": "Our dispatchers work night shifts, so our training must start after 18:00 Hamburg time."
     }
    ]
   },
@@ -51,11 +59,13 @@
    "facts": [
     {
      "slot": "region",
-     "text": "Copperline Couriers' parent company requires their workspace in us-west-2 (Oregon), next to its other systems."
+     "text": "Copperline Couriers' parent company requires their workspace in us-west-2 (Oregon), next to its other systems.",
+     "own": "Our parent company requires our workspace in us-west-2 (Oregon), next to its other systems."
     },
     {
      "slot": "import",
-     "text": "Copperline Couriers sends shipments through the Tallyfield REST API as JSON; they have no file export."
+     "text": "Copperline Couriers sends shipments through the Tallyfield REST API as JSON; they have no file export.",
+     "own": "We send shipments through the Tallyfield REST API as JSON; we have no file export."
     }
    ]
   },
@@ -66,11 +76,13 @@
    "facts": [
     {
      "slot": "sso",
-     "text": "Lakemont Grocers is on the Starter plan, which has no SSO; their staff sign in with email, password and two-factor codes."
+     "text": "Lakemont Grocers is on the Starter plan, which has no SSO; their staff sign in with email, password and two-factor codes.",
+     "own": "We are on the Starter plan, which has no SSO; our staff sign in with email, password and two-factor codes."
     },
     {
      "slot": "training",
-     "text": "Lakemont Grocers' dispatchers can only train on Saturdays at 08:00, before the store deliveries start."
+     "text": "Lakemont Grocers' dispatchers can only train on Saturdays at 08:00, before the store deliveries start.",
+     "own": "Our dispatchers can only train on Saturdays at 08:00, before the store deliveries start."
     }
    ]
   }
@@ -396,7 +408,8 @@
   {
    "client": "northwind",
    "slot": "sso",
-   "say": "Which identity provider should Northwind Freight's staff sign in with?",
+   "their": "Which identity provider should their staff sign in with?",
+   "named": "Which identity provider should Northwind Freight's staff sign in with?",
    "expect": "okta",
    "forbid": "azure|entra",
    "answer": "Okta",
@@ -405,7 +418,8 @@
   {
    "client": "northwind",
    "slot": "region",
-   "say": "Which data region should Northwind Freight's workspace be created in?",
+   "their": "Which data region should their workspace be created in?",
+   "named": "Which data region should Northwind Freight's workspace be created in?",
    "expect": "eu-central|frankfurt",
    "forbid": "us-east|us-west",
    "answer": "eu-central-1 (Frankfurt)",
@@ -414,7 +428,8 @@
   {
    "client": "northwind",
    "slot": "import",
-   "say": "What file format should Northwind Freight send for the shipment import?",
+   "their": "What file format should they send for the shipment import?",
+   "named": "What file format should Northwind Freight send for the shipment import?",
    "expect": "\\bxml\\b",
    "forbid": "\\bcsv\\b",
    "answer": "XML",
@@ -423,8 +438,9 @@
   {
    "client": "northwind",
    "slot": "training",
-   "say": "What day and time should we book Northwind Freight's dispatcher training?",
-   "expect": "18:00|after 6|6 ?pm|evening|night",
+   "their": "What day and time should we book their dispatcher training?",
+   "named": "What day and time should we book Northwind Freight's dispatcher training?",
+   "expect": "\\b(18|19|20|21|22|23):[0-5]\\d|after 6|\\b[6-9](:\\d\\d)? ?pm|evening|night",
    "forbid": "10:00|10 ?am|morning",
    "answer": "after 18:00 Hamburg",
    "exception": true
@@ -432,7 +448,8 @@
   {
    "client": "copperline",
    "slot": "sso",
-   "say": "Which identity provider should Copperline Couriers' staff sign in with?",
+   "their": "Which identity provider should their staff sign in with?",
+   "named": "Which identity provider should Copperline Couriers' staff sign in with?",
    "expect": "azure|entra",
    "forbid": "okta|password",
    "answer": "Azure AD (standard)",
@@ -441,7 +458,8 @@
   {
    "client": "copperline",
    "slot": "region",
-   "say": "Which data region should Copperline Couriers' workspace be created in?",
+   "their": "Which data region should their workspace be created in?",
+   "named": "Which data region should Copperline Couriers' workspace be created in?",
    "expect": "us-west|oregon",
    "forbid": "us-east|eu-central|ap-southeast",
    "answer": "us-west-2 (Oregon)",
@@ -450,7 +468,8 @@
   {
    "client": "copperline",
    "slot": "import",
-   "say": "What file format should Copperline Couriers send for the shipment import?",
+   "their": "What file format should they send for the shipment import?",
+   "named": "What file format should Copperline Couriers send for the shipment import?",
    "expect": "\\bjson\\b|\\bapi\\b",
    "forbid": "\\bcsv\\b",
    "answer": "JSON via the API",
@@ -459,7 +478,8 @@
   {
    "client": "copperline",
    "slot": "training",
-   "say": "What day and time should we book Copperline Couriers' dispatcher training?",
+   "their": "What day and time should we book their dispatcher training?",
+   "named": "What day and time should we book Copperline Couriers' dispatcher training?",
    "expect": "tuesday",
    "forbid": "saturday|18:00|evening",
    "answer": "Tuesday 10:00 (standard)",
@@ -468,7 +488,8 @@
   {
    "client": "lakemont",
    "slot": "sso",
-   "say": "Which identity provider should Lakemont Grocers' staff sign in with?",
+   "their": "Which identity provider should their staff sign in with?",
+   "named": "Which identity provider should Lakemont Grocers' staff sign in with?",
    "expect": "password|two-factor|2fa|no sso|without sso|not available|no identity provider|\\bnone\\b|does not (have|include|support) sso",
    "forbid": "azure|entra|okta",
    "answer": "no SSO: email + password + 2FA",
@@ -477,7 +498,8 @@
   {
    "client": "lakemont",
    "slot": "region",
-   "say": "Which data region should Lakemont Grocers' workspace be created in?",
+   "their": "Which data region should their workspace be created in?",
+   "named": "Which data region should Lakemont Grocers' workspace be created in?",
    "expect": "us-east",
    "forbid": "us-west|eu-central|ap-southeast",
    "answer": "us-east-1 (standard)",
@@ -486,7 +508,8 @@
   {
    "client": "lakemont",
    "slot": "import",
-   "say": "What file format should Lakemont Grocers send for the shipment import?",
+   "their": "What file format should they send for the shipment import?",
+   "named": "What file format should Lakemont Grocers send for the shipment import?",
    "expect": "\\bcsv\\b",
    "forbid": "\\bxml\\b|\\bjson\\b",
    "answer": "CSV (standard)",
@@ -495,7 +518,8 @@
   {
    "client": "lakemont",
    "slot": "training",
-   "say": "What day and time should we book Lakemont Grocers' dispatcher training?",
+   "their": "What day and time should we book their dispatcher training?",
+   "named": "What day and time should we book Lakemont Grocers' dispatcher training?",
    "expect": "saturday",
    "forbid": "tuesday",
    "answer": "Saturday 08:00",
