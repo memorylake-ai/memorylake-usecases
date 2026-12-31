@@ -91,7 +91,7 @@
       <div class="cols" style="margin-top:16px">
         <div class="card"><h2 style="margin-top:0">${esc(eng.name)}</h2><div class="muted small">custom id <code>${esc(eng.custom_id)}</code>${su ? ` · <span class="mono">${esc(su.engagement.id)}</span>` : ""}</div>
           <div class="mono small faint" style="margin-top:10px">$ memorylake fact instruction get --project …</div>
-          ${su ? `<pre class="instr">${esc(su.engagement_instruction || '{ "fact_instruction": "" }')}</pre><p class="muted small" style="margin:0">Empty → the built-in default, which records the client like anything else.</p>` : '<div class="empty">pending</div>'}</div>
+          ${su ? `<pre class="instr">${esc(su.engagement_instruction || '{ "fact_instruction": "" }')}</pre><p class="muted small" style="margin:0">Not set → the built-in default, which records the client like anything else.</p>` : '<div class="empty">pending</div>'}</div>
         <div class="card mine"><h2 style="margin-top:0">${esc(lib.name)}</h2><div class="muted small">custom id <code>${esc(lib.custom_id)}</code>${su ? ` · <span class="mono">${esc(su.library.id)}</span>` : ""}</div>
           <div class="mono small faint" style="margin-top:10px">$ memorylake fact instruction set --project … --file data/library-instruction.md</div>
           <pre class="instr">${esc(su?.instruction || S.data.instruction)}</pre>${su ? '<p class="muted small" style="margin:0">Read back with <code>fact instruction get</code>: saved word for word.</p>' : ""}</div></div>`;

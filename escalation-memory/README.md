@@ -144,7 +144,15 @@ $ memorylake fact instruction get --agent agent-f848… --workspace ws-83f0…
     - Customer company names, contact names, account IDs, ticket numbers, prices, contract values or any other figures.
     - Describe a customer only by plan tier and size (for example "an enterprise customer with a large mobile fleet").
 
-  Relay (built-in default, for comparison): `fact instruction get --agent` → "" (built-in default)
+  Relay (built-in default, for comparison) was never given one; `fact instruction get --agent` → MemoryLake's built-in default:
+
+    The working profile of this assistant.
+
+    ## Include
+    What it can, cannot, must and may not do, and how it has to drive its tools.
+
+    ## Exclude
+    Anything about a user. The state of any project.
 ```
 
 ### 3. Maya's handoff, told to both agents

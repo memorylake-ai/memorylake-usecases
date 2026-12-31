@@ -332,10 +332,12 @@ def setup(cli: CLI, story: dict, reset: bool) -> dict:
     ids["engagement"] = ensure_project(cli, engagement_project(eng))["id"]
     ids["library"] = ensure_project(cli, LIBRARY)["id"]
 
+    # With no instruction of its own, a project reads back MemoryLake's built-in default text ("" on older servers).
     before = {k: get_instruction(cli, ids[k]) for k in ("engagement", "library")}
-    for k in ("engagement", "library"):
-        note(f"{k} project instruction: " + ("set by an earlier run" if before[k] else "empty → MemoryLake's built-in default"))
     mine = load_instruction()
+    for k in ("engagement", "library"):
+        note(f"{k} project instruction: " + ("set by an earlier run" if before[k].strip() == mine.strip()
+                                             else "not set → MemoryLake's built-in default"))
     if before["library"].strip() != mine.strip():
         # Only the library gets a rule. The engagement project stays on the default: it is meant to keep the client.
         cli.run("fact", "instruction", "set", "--project", ids["library"],
@@ -343,7 +345,7 @@ def setup(cli: CLI, story: dict, reset: bool) -> dict:
     saved = get_instruction(cli, ids["library"])
     if saved.strip() != mine.strip():
         die("the library's saved instruction differs from data/library-instruction.md")
-    emit("text", "\n  The library's fact instruction, read back with `fact instruction get` (the engagement project has none):\n\n"
+    emit("text", "\n  The library's fact instruction, read back with `fact instruction get` (the engagement project has none of its own):\n\n"
          + "\n".join("    " + l for l in saved.strip().splitlines()))
     emit("setup", "", consultants=[dict(c, id=ids[c["key"]]) for c in story["consultants"]],
          engagement=dict(id=ids["engagement"], **engagement_project(eng), code=eng["code"]),

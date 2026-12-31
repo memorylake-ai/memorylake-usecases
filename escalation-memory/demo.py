@@ -420,7 +420,8 @@ def setup(cli: CLI, story: dict, reset: bool) -> dict:
 
     mine = load_instruction()
     before = get_instruction(cli, ids["relay"])
-    note("Relay's instruction: " + ("set by an earlier run" if before else "empty → MemoryLake's built-in default"))
+    note("Relay's instruction: " + ("set by an earlier run" if before.strip() == mine.strip()
+                                    else "not set yet → MemoryLake's built-in default"))
     if before.strip() != mine.strip():
         cli.run("fact", "instruction", "set", "--agent", ids["relay"],
                 "--file", os.path.relpath(DATA / "relay-instruction.md"), scoped=True)
@@ -428,15 +429,18 @@ def setup(cli: CLI, story: dict, reset: bool) -> dict:
     if saved.strip() != mine.strip():
         die("Relay's saved instruction differs from data/relay-instruction.md")
     other = get_instruction(cli, ids["default"])
-    if other:
-        die("the comparison agent has an instruction; run with --reset")
+    # An agent with no instruction of its own reads back MemoryLake's built-in default text ("" on older servers).
+    if other.strip() == mine.strip():
+        die("the comparison agent has Relay's instruction; run with --reset")
     emit("text", "\n  Relay's fact instruction, read back with `fact instruction get --agent`:\n\n"
          + "\n".join("    " + l for l in saved.strip().splitlines())
-         + f"\n\n  {agent_def(story, 'default')['name']}: `fact instruction get --agent` → \"\" (built-in default)")
+         + f"\n\n  {agent_def(story, 'default')['name']} was never given one; `fact instruction get --agent` → "
+         + ("MemoryLake's built-in default:\n\n" + "\n".join("    " + l for l in other.strip().splitlines()) if other.strip()
+            else '"" (built-in default)'))
     emit("setup", "", project=dict(id=ids["project"], **PROJECT),
          people=[dict(p, id=ids[p["key"]]) for p in story["people"]],
          agents=[dict(a, id=ids[a["key"]], actor_id=ids[a["key"] + "_actor"]) for a in story["agents"]],
-         instruction=saved)
+         instruction=saved, default_instruction=other)
     return ids
 
 

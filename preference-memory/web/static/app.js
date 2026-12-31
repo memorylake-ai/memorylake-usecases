@@ -70,7 +70,7 @@
     const p = story().person, a = story().assistant, su = S.setup;
     return `<h1>Priya, her assistant, and a project for her sessions</h1>
       <p class="lead">Priya is a <code>HUMAN</code> actor: her memory lives on her, not on a tool. The assistant is a second actor, and a project holds the sessions
-      (every conversation needs one). Her <b>fact instruction</b> starts empty — that means MemoryLake's built-in default decides what gets recorded.</p>
+      (every conversation needs one). Her <b>fact instruction</b> is not set yet — that means MemoryLake's built-in default decides what gets recorded.</p>
       <div class="grid">
         <div class="card person"><span class="avatar user">${initials(p.display)}</span><div><div class="name">${esc(p.display)}</div><div class="role">${esc(p.role)} · HUMAN</div></div>
           <span class="status pill ${su ? "ok" : ""}">${su ? "actor ready" : "pending"}</span></div>
@@ -81,7 +81,7 @@
         <span class="pill ${su ? "ok" : ""}">${su ? "ready" : "pending"}</span></div>
       <h2>Her fact instruction today</h2>
       <div class="card"><div class="mono small faint">$ memorylake fact instruction get --actor ${esc(su?.person?.id || "…")}</div>
-        ${su ? (su.instruction ? `<pre class="instr">${esc(su.instruction)}</pre><p class="muted small">Already set by an earlier run.</p>` : `<pre class="instr">{ "fact_instruction": "" }</pre><p class="muted small" style="margin:0">Empty → the built-in default.</p>`) : '<div class="empty">pending</div>'}</div>
+        ${su ? (su.instruction ? `<pre class="instr">${esc(su.instruction)}</pre><p class="muted small">Already set by an earlier run.</p>` : `<pre class="instr">${esc(su.default_instruction || '{ "fact_instruction": "" }')}</pre><p class="muted small" style="margin:0">Not set → the built-in default.</p>`) : '<div class="empty">pending</div>'}</div>
       ${su?.draft ? `<h2>What the default records — in MemoryLake's words</h2><div class="card"><div class="mono small faint">$ memorylake fact instruction draft --actor ${esc(su.person.id)}   # nothing is saved</div><pre class="instr">${esc(su.draft)}</pre></div>` : ""}`;
   }
 

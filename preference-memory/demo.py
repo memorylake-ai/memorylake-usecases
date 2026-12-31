@@ -303,16 +303,19 @@ def setup(cli: CLI, story: dict, reset: bool) -> dict:
         note(f"project “{proj['name']}” already exists → {proj['id']} (pass --reset to start over)")
     ids["project"] = proj["id"]
     instr = get_instruction(cli, "--actor", ids["person"])
-    if instr:
+    # With no instruction of its own, a scope reads back MemoryLake's built-in default text ("" on older servers).
+    hers = instr.strip() == load_instruction().strip()
+    if hers:
         note("Priya's memory already follows her own instruction (from an earlier run)")
     else:
-        note("Priya's fact instruction is empty → MemoryLake uses its built-in default")
+        note("Priya has not set a fact instruction → MemoryLake uses its built-in default")
     # What does a person's memory record by default? Ask the server for a draft (nothing is saved).
     ids["draft"] = (cli.run("fact", "instruction", "draft", "--actor", ids["person"], scoped=True) or {}).get("fact_instruction") or ""
     emit("text", "\n  `fact instruction draft` — what a person's memory records, in MemoryLake's words (nothing saved):\n\n"
          + "\n".join("    " + l for l in ids["draft"].strip().splitlines()))
     emit("setup", "", person=dict(id=ids["person"], **p), assistant=dict(id=ids["assistant"], **a),
-         project=dict(id=proj["id"], name=proj["name"]), instruction=instr, draft=ids["draft"])
+         project=dict(id=proj["id"], name=proj["name"]), instruction=instr if hers else "",
+         default_instruction="" if hers else instr, draft=ids["draft"])
     return ids
 
 

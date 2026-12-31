@@ -93,7 +93,7 @@
         <div class="muted small">custom id <code>${esc(S.data.prefix)}-${esc(a.custom_id)}</code>${live ? ` · <span class="mono">${esc(live.id)}</span> · actor <span class="mono">${esc(live.actor_id)}</span>` : ""}</div>
         <div class="mono small faint" style="margin-top:10px">$ memorylake fact instruction ${a.instruction ? "set --agent … --file data/relay-instruction.md" : "get --agent …"}</div>
         ${a.instruction ? `<pre class="instr">${esc(su?.instruction || S.data.instruction)}</pre>${su ? '<p class="muted small" style="margin:0">Read back with <code>fact instruction get --agent</code>: saved word for word.</p>' : ""}`
-          : `<pre class="instr">{ "fact_instruction": "" }</pre><p class="muted small" style="margin:0">Empty → MemoryLake's built-in default. Here only for comparison.</p>`}</div>`;
+          : `${su?.default_instruction ? `<pre class="instr">${esc(su.default_instruction)}</pre>` : ""}<p class="muted small" style="margin:0">Never given an instruction → MemoryLake's built-in default. Here only for comparison.</p>`}</div>`;
     };
     return `<h1>Two people, one project, two agents — one instruction</h1>
       <p class="lead">Every agent comes with an actor of its own: its memory is listed with <code>fact list --agents</code> and searched with <code>search --actors &lt;its actor&gt;</code>.

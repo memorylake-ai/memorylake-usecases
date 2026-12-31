@@ -107,7 +107,7 @@ All output below is from a real run (`python3 demo.py --reset`, 2:08). Ids are s
 memorylake actor create --custom-id mlu-pfm-priya --display-name 'Priya Raman' --tags demo,person --description 'operations lead, Halden Freight'
 memorylake actor create --custom-id mlu-pfm-assistant --display-name Assistant --tags demo,assistant --description '…'
 memorylake proj create --name 'Priya — AI sessions' --custom-id mlu-pfm-sessions
-memorylake fact instruction get   --actor actor-b30d…      # {"fact_instruction": ""}  → built-in default
+memorylake fact instruction get   --actor actor-b30d…      # not set yet → returns the built-in default's text
 memorylake fact instruction draft --actor actor-b30d…      # a server-written candidate; nothing is saved
 ```
 
