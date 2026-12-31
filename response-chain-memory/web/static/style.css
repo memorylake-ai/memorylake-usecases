@@ -266,3 +266,4 @@ table.lint td:nth-child(1), table.lint td:nth-child(2) { white-space: nowrap; }
 @media (max-width: 700px) { .pair { grid-template-columns: 1fr; } .msg, .lookup { max-width: 100%; } }
 .factline { display: block; padding: 6px 10px; border-left: 3px solid var(--line, #d9dde3); margin: 4px 0; font-size: 13px; line-height: 1.45; }
 .ask-form select { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; }
+table.lint td .mark { white-space: nowrap; }

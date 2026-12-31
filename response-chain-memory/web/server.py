@@ -133,11 +133,11 @@ class App:
         if self.status == "running":
             raise RuntimeError("wait for the running job to finish")
 
-    def ask(self, customer: str) -> dict:
+    def ask(self, customer: str, key: str) -> dict:
         self._ready()
         if not customer:
             raise ValueError("pick a customer")
-        return demo.ask_pair(self.cli, customer)
+        return demo.ask_pair(self.cli, customer, key or "phone")
 
 
 APP = App()
@@ -146,7 +146,7 @@ APP = App()
 def data_bundle() -> dict:
     d = demo.load_data()
     return {"company": d["company"], "assistant": d["assistant"], "customers": d["customers"],
-            "facts": demo.fact_texts(d), "turn1": d["turn1"], "turn2": d["turn2"], "turn2_named": d["turn2_named"],
+            "facts": demo.fact_texts(d), "turn1": d["turn1"], "questions": d["questions"], "named": d["named"],
             "arms": demo.ARMS, "prefix": demo.PREFIX, "model": demo.MODEL["model"], "checker": demo.CHECKER["model"]}
 
 
@@ -209,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
                 APP.cleanup()
                 return self._json(APP.state())
             if url.path == "/api/ask":
-                return self._json(APP.ask(str(body.get("customer", "")).strip()))
+                return self._json(APP.ask(str(body.get("customer", "")).strip(), str(body.get("key", "")).strip()))
             return self._json({"error": "not found"}, 404)
         except (demo.DemoError, demo.CLIError, RuntimeError, ValueError) as e:
             return self._json({"error": str(e)}, 400)

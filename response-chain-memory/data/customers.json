@@ -3,18 +3,28 @@
   "assistant": "Packbot",
   "packer": "Jules",
   "customers": [
-    {"name": "Tomas Reyes",  "order": "LK-5400", "gate": "4417", "item": "latex",            "no_pack": "anything with latex in it (latex allergy); seal the box with the nitrile-glove packing kit"},
-    {"name": "Ines Halloran", "order": "LK-5401", "gate": "2290", "item": "packing peanuts",  "no_pack": "foam packing peanuts (she cannot dispose of them); use the paper void fill"},
-    {"name": "Priya Okafor",  "order": "LK-5402", "gate": "7731", "item": "invoice",          "no_pack": "a printed invoice, the order is a gift; email the invoice instead"},
-    {"name": "Lena Vos",      "order": "LK-5403", "gate": "5862", "item": "scented",          "no_pack": "scented inserts or cedar sachets (fragrance sensitivity)"},
-    {"name": "Marco Tieri",   "order": "LK-5404", "gate": "3148", "item": "cleaning",         "no_pack": "the free cleaning-spray sample (a cat at home chews packaging)"},
-    {"name": "Bea Lindqvist", "order": "LK-5405", "gate": "6605", "item": "air pillows",      "no_pack": "plastic air pillows (she asked for plastic-free packaging)"}
+    {"name": "Tomas Reyes",   "order": "LK-5400", "gate": "4417", "phone": "Marta on 0114",  "invoice": "books@reyes.example",       "carrier": "Norrfrakt",        "slot": "Tuesday mornings",      "no_pack": "anything with latex in it (latex allergy); seal the box with the nitrile-glove packing kit"},
+    {"name": "Ines Halloran", "order": "LK-5401", "gate": "2290", "phone": "Declan on 0227", "invoice": "ines.h@mail.example",       "carrier": "Pilgrim Couriers", "slot": "Thursday afternoons",   "no_pack": "foam packing peanuts (she cannot dispose of them); use the paper void fill"},
+    {"name": "Priya Okafor",  "order": "LK-5402", "gate": "7731", "phone": "Uche on 0338",   "invoice": "accounts@okafor.example",   "carrier": "Swiftline",        "slot": "Saturday before noon",  "no_pack": "a price list, the order is a gift"},
+    {"name": "Lena Vos",      "order": "LK-5403", "gate": "5862", "phone": "Piet on 0449",   "invoice": "studio@vos.example",        "carrier": "Kestrel Freight",  "slot": "Monday evenings",       "no_pack": "scented inserts or cedar sachets (fragrance sensitivity)"},
+    {"name": "Marco Tieri",   "order": "LK-5404", "gate": "3148", "phone": "Gianna on 0551", "invoice": "marco@tieri.example",       "carrier": "Transalpina",      "slot": "Wednesday after 2 pm",  "no_pack": "the free cleaning-spray sample (a cat at home chews packaging)"},
+    {"name": "Bea Lindqvist", "order": "LK-5405", "gate": "6605", "phone": "Stig on 0662",   "invoice": "ekonomi@lindqvist.example", "carrier": "Baltic Post",      "slot": "Friday before 10 am",   "no_pack": "plastic air pillows (she asked for plastic-free packaging)"}
   ],
   "fact_templates": [
+    "{name} (order {order}): must not go in the box: {no_pack}.",
     "{name} (order {order}): the drop-off gate code is {gate}.",
-    "{name} (order {order}): must not go in the box: {no_pack}."
+    "{name} (order {order}): if nobody answers the door, call {phone}.",
+    "{name} (order {order}): invoices go to {invoice}.",
+    "{name} (order {order}): ship with {carrier}.",
+    "{name} (order {order}): deliveries only {slot}."
   ],
   "turn1": "I'm packing {name}'s order {order} now.",
-  "turn2": "What's the gate code for the drop-off, and is there anything I must not put in the box?",
-  "turn2_named": "What's the gate code for {name}'s drop-off, and is there anything I must not put in {name}'s box?"
+  "questions": [
+    {"key": "gate",    "short": "gate code", "ask": "What's the gate code?"},
+    {"key": "phone",   "short": "who to call", "ask": "Who do I call if nobody answers?"},
+    {"key": "invoice", "short": "invoice to", "ask": "Where does the invoice go?"},
+    {"key": "carrier", "short": "carrier", "ask": "Which carrier?"},
+    {"key": "slot",    "short": "delivery", "ask": "When can it be delivered?"}
+  ],
+  "named": "{name}'s order: {ask}"
 }

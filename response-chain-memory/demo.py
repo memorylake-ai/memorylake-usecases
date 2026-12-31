@@ -8,35 +8,35 @@ Story
 -----
 Larkfield Home (fictional) ships furniture.  Its packing assistant, Packbot, reads
 customer notes through MemoryRouter: a boundary over one MemoryLake project that
-holds, for six customers, the drop-off gate code and what must not go in the box.
+holds six notes for each of six customers.
 
-A packer has the same two-turn chat for every order:
-  1. "I'm packing Tomas Reyes's order LK-5400 now."
-  2. "What's the gate code for the drop-off, and is there anything I must not put in the box?"
+A packer names the order, then asks something short, the way people do:
+  1. "I'm packing Lena Vos's order LK-5403 now."
+  2. "Who do I call if nobody answers?"   (or: the gate code, the carrier, …)
 
-Packbot v1 (Chat Completions) sent the whole conversation on every turn.  Packbot v2
-moved to the Responses API the way its docs suggest: `store: true`, then only the new
-message plus `previous_response_id` — the provider keeps the history.
+Packbot v1 sent the whole conversation on every turn.  Packbot v2 moved to
+`previous_response_id`: `store: true`, then only the new message, and the provider
+keeps the history.
 
 What it shows
 -------------
-  · v1, whole conversation in the request: every second turn gets the right customer's code.
+  · v1, whole conversation in the request: the right customer's answer.
   · v2, `previous_response_id` + boundary: MemoryRouter can only search with what is in the
-    request body — "gate code / must not pack" — and attaches *another* customer's notes.
-    Some answers come back with someone else's gate code.
-  · A checker (the same call, told to copy out the memory attached to the latest message)
-    shows whose notes MemoryRouter attached.
-  · The control: v2 without the boundary on turn 2 is right — turn 1's memory is already in
-    the provider's stored chain.  The wrong code comes from the second attachment.
-  · The fix that keeps `previous_response_id`: put the subject into the new message.
+    request body.  For a short question that is nobody in particular, so it attaches every
+    customer's note on that subject, or nothing.  With everyone's notes attached, Packbot
+    often answers with another customer's.
+  · A checker (the same words, told to copy out the attached memory) shows whose notes came.
+  · The control: v2 without the boundary on turn 2.  Turn 1's memory is already in the
+    provider's stored chain; the wrong answers come in with the second attachment.
+  · The fix that keeps `previous_response_id`: put the customer into the new message.
 
-Model output varies run to run; every reply is graded and printed, and the README reports
-totals over all runs, not the best one.
+Model output varies run to run; every reply is graded, and the README reports totals over
+all runs, not the best one.
 
 Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a
-MemoryLake API key.  Router calls are billed to your MemoryLake balance (30 calls on
-gpt-4o-mini and 7 on claude-haiku-4-5 per run).  Turn-1 responses are stored on the provider's side (`store: true`)
-and cannot be deleted through MemoryLake.
+MemoryLake API key.  Router calls are billed to your MemoryLake balance (126 calls on
+gpt-4o-mini and 10 on claude-haiku-4-5 per run).  Turn-1 responses are stored on the
+provider's side (`store: true`) and cannot be deleted through MemoryLake.
 """
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ class CLI:
     READ_ONLY = {"get", "list", "cook-status", "status", "current", "me", "search", "chat", "messages", "responses", "balance"}
     TRANSIENT = ("could not connect", "tls handshake", "connection reset", "timed out",
                  "error sending request", "connection closed", "temporarily unavailable", "internal_error",
-                 "http 502", "http 503", "http 504")
+                 "http 502", "http 503", "http 504", "close_notify", "connection error")
 
     def __init__(self, binary: str, env: dict[str, str], show_json: bool = False):
         self.binary, self.env, self.show_json = binary, env, show_json
@@ -152,9 +152,11 @@ class CLI:
             if rc == 0:
                 break
             e = CLIError([self.binary, *map(str, args)], rc, out, err)
-            if retryable and attempt < 4 and e.has(*self.TRANSIENT):
+            # "Permissions could not be checked right now": refused before anything was done, so any command may repeat.
+            refused = e.has("authorization_unavailable")
+            if (refused or retryable) and attempt < (6 if refused else 4) and (refused or e.has(*self.TRANSIENT)):
                 attempt += 1
-                note(f"network hiccup; retry {attempt}/4 in {2 * attempt}s")
+                note(f"{'service busy' if refused else 'network hiccup'}; retry {attempt} in {2 * attempt}s")
                 time.sleep(2 * attempt)
                 continue
             raise e
@@ -210,6 +212,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         if rc != 0 or "Logged in: yes" not in out:
             die("not logged in. Either export MEMORYLAKE_API_KEY=sk-… or run `memorylake auth login` first.")
     team = cli.run("team", "get")
+    # A personal team is named after its owner's e-mail address: do not put that on screen.
+    team["name"] = re.sub(r"^(.)[^@\s]*@", r"\1…@", team.get("name") or "")
     note(f"connected to team “{team.get('name')}” as {team.get('caller_role')}")
     cli.team = team  # type: ignore[attr-defined]
     ws = (workspace or env.get("MEMORYLAKE_WORKSPACE", "")).strip()
@@ -238,6 +242,7 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
 
 MODEL = dict(protocol="responses", model="gpt-4o-mini", label="gpt-4o-mini (OpenAI Responses API)")
 CHECKER = dict(protocol="messages", model="claude-haiku-4-5", label="claude-haiku-4-5 (Anthropic Messages)")
+WORKERS = 6  # Router calls in flight at once
 
 ARMS = {
     "history": dict(label="v1 · whole conversation in the request", short="v1 history",
@@ -246,8 +251,8 @@ ARMS = {
                   how="turn 2 sends only the new message + `previous_response_id`, with the boundary"),
     "chain_bare": dict(label="v2 · previous_response_id, no boundary on turn 2", short="no boundary",
                        how="the same as v2, but turn 2 goes out without `--boundary`"),
-    "chain_named": dict(label="v2 · previous_response_id, subject in the new message", short="named",
-                        how="the same as v2, but the new message says whose order it is"),
+    "chain_named": dict(label="v2 · previous_response_id, customer in the new message", short="named",
+                        how="the same as v2, but the app puts the customer's name in front of the packer's words"),
 }
 
 
@@ -269,19 +274,22 @@ def first_name(name: str) -> str:
     return name.split()[0]
 
 
-def grade(c: dict, d: dict, reply: str) -> dict:
-    """Right = this customer's gate code and nobody else's. Wrong = another customer's code is in the reply."""
-    codes = set(re.findall(r"(?<!\d)\d{4}(?!\d)", reply))
-    others = [o for o in d["customers"] if o["name"] != c["name"] and o["gate"] in codes]
-    ok = c["gate"] in codes and not others
-    return dict(ok=ok, wrong=[o["name"] for o in others], said_code=c["gate"] in codes)
+def says(reply: str, key: str, value: str) -> bool:
+    """Does the reply give this value? Gate codes and phone numbers are matched on the digits, delivery slots on the
+    weekday, invoice addresses and carriers on the name itself."""
+    text = reply.lower()
+    if key in ("gate", "phone"):
+        return bool(re.search(r"(?<!\d)" + value.split()[-1] + r"(?!\d)", text))
+    if key == "slot":
+        return value.split()[0].lower() in text
+    return value.lower() in text
 
 
-def whose(line: str, d: dict) -> str:
-    for c in d["customers"]:
-        if c["name"] in line or c["order"] in line:
-            return c["name"]
-    return "?"
+def grade(c: dict, d: dict, key: str, reply: str) -> dict:
+    """Right = this customer's value and nobody else's. Wrong = another customer's value is in the reply."""
+    own = says(reply, key, c[key])
+    others = [o["name"] for o in d["customers"] if o["name"] != c["name"] and says(reply, key, o[key])]
+    return dict(ok=own and not others, wrong=others, said=own)
 
 
 # --------------------------------------------------------------------------- step 2: setup
@@ -324,7 +332,7 @@ def setup(cli: CLI) -> dict:
         note("an earlier run left the customer notes in place; starting over with a fresh project")
         cleanup(cli, quiet=True)
     proj = cli.run("proj", "create", "--name", "Larkfield Home: customer delivery notes", "--custom-id", cid("customers"),
-                   "--description", "Gate codes and packing restrictions a packing assistant reads. Demo data.", scoped=True)
+                   "--description", "Delivery and packing notes a packing assistant reads. Demo data.", scoped=True)
     note(f"created project “{proj['name']}” → {proj['id']}")
     # The one integration point: Packbot passes this boundary to MemoryRouter on every call.
     b = cli.run("boundary", "create", "--name", "Packbot", "--custom-id", cid("boundary"),
@@ -362,7 +370,7 @@ def store(cli: CLI, world: dict) -> list[str]:
     facts = [f["fact"] for f in list_facts(cli, world["project"])]
     if sorted(facts) != sorted(want):
         die(f"the project holds {len(facts)} facts, expected {len(want)}")
-    note(f"stored {len(facts)} facts: {len(d['customers'])} customers × gate code + what must not go in the box")
+    note(f"stored {len(facts)} facts: {len(d['customers'])} customers × {len(d['fact_templates'])} notes each")
     emit("text", "\n" + "\n".join(f"   - {t}" for t in want))
     emit("memory", "", facts=want, customers=[c["name"] for c in d["customers"]])
     time.sleep(10)  # a new fact is in `fact list` at once; retrieval takes a few seconds to see it
@@ -389,11 +397,13 @@ def router(cli: CLI, prompt: str, body: Path, boundary: str | None = None, max_t
         res = cli.run("router", *args, echo=echo)
     except CLIError as e:
         if e.has("402", "insufficient", "quota", "balance", "payment required"):
-            cli.router_ok = False  # type: ignore[attr-defined]
-            note("MemoryRouter refused the call for lack of balance on this account:")
-            emit("text", "    " + str(e).splitlines()[-1][:300])
-            note("model replies are skipped. Top up in the console to see them.")
-            emit("router_unavailable", "", reason=str(e)[:300])
+            with _TOK:
+                first, cli.router_ok = cli.router_ok, False  # type: ignore[attr-defined]
+            if first:
+                note("MemoryRouter refused the call for lack of balance on this account:")
+                emit("text", "    " + str(e).splitlines()[-1][:300])
+                note("model replies are skipped. Top up in the console to see them.")
+                emit("router_unavailable", "", reason=str(e)[:300])
             return None
         raise
     if not isinstance(res, dict):
@@ -430,116 +440,130 @@ def turn1(cli: CLI, world: dict, i: int, c: dict, d: dict) -> dict:
     return dict(customer=c["name"], say=say, id=r and r["id"], reply=r["reply"] if r else "")
 
 
-def turn2(cli: CLI, world: dict, arm: str, i: int, c: dict, d: dict, first: dict, echo: bool = False) -> dict | None:
-    say = d["turn2_named"].format(**c) if arm == "chain_named" else d["turn2"]
-    name = f"{arm}-{i}"
+def words(arm: str, c: dict, q: dict, d: dict) -> str:
+    return d["named"].format(name=c["name"], ask=q["ask"]) if arm == "chain_named" else q["ask"]
+
+
+def turn2(cli: CLI, world: dict, arm: str, i: int, c: dict, q: dict, d: dict, first: dict, echo: bool = False) -> dict | None:
+    name = f"{arm}-{q['key']}-{i}"
     if arm == "history":
         body = write_body(name, SYSTEM, [{"role": "user", "content": first["say"]},
-                                               {"role": "assistant", "content": first["reply"] or "(no reply)"}])
+                                         {"role": "assistant", "content": first["reply"] or "(no reply)"}])
     else:
         body = write_body(name, SYSTEM, [], previous=first["id"])
-    return router(cli, say, body, boundary=None if arm == "chain_bare" else world["boundary"],
-                  echo=echo)
+    return router(cli, words(arm, c, q, d), body, boundary=None if arm == "chain_bare" else world["boundary"], echo=echo)
 
 
-def mark(ok) -> str:
-    return "·" if ok is None else ("✓" if ok else "✗")
-
-
-def show_row(row: dict) -> str:
-    g = row["grade"]
-    tail = ""
-    if g and g["wrong"]:
-        tail = "   ← " + ", ".join(f"{w}'s code" for w in g["wrong"])
-    elif g and not g["said_code"]:
-        tail = "   ← no gate code"
-    return (f"    {mark(g and g['ok'])} {row['customer']:<14} {textwrap.shorten(row['reply'], 84)}{tail}")
+def cell(g: dict | None) -> str:
+    """One cell of the grid: ✓, ✗ and whose value it was, or – when the reply gives nobody's."""
+    if g is None:
+        return "·"
+    if g["ok"]:
+        return "✓"
+    return "✗ " + "+".join(first_name(w) for w in g["wrong"][:2]) + ("+…" if len(g["wrong"]) > 2 else "") if g["wrong"] else "–"
 
 
 def second_turns(cli: CLI, world: dict, arm: str, firsts: list[dict], d: dict) -> list[dict]:
-    custs = d["customers"]
-    with ThreadPoolExecutor(6) as pool:
-        res = list(pool.map(lambda i: turn2(cli, world, arm, i, custs[i], d, firsts[i], echo=i == 0), range(len(custs))))
+    custs, qs = d["customers"], d["questions"]
+    jobs = [(q, i) for q in qs for i in range(len(custs))]
+    with ThreadPoolExecutor(WORKERS) as pool:
+        res = list(pool.map(lambda j: turn2(cli, world, arm, j[1], custs[j[1]], j[0], d, firsts[j[1]],
+                                            echo=j[1] == 0 and j[0] is qs[0]), jobs))
     rows = []
-    for i, (c, r) in enumerate(zip(custs, res)):
-        row = dict(arm=arm, customer=c["name"], reply=r["reply"] if r else "", input_tokens=r and r["input_tokens"],
-                   grade=grade(c, d, r["reply"]) if r else None)
-        rows.append(row)
-        emit("text", show_row(row))
-        emit("turn", "", **row)
+    for (q, i), r in zip(jobs, res):
+        c = custs[i]
+        rows.append(dict(arm=arm, customer=c["name"], order=c["order"], key=q["key"], say=words(arm, c, q, d),
+                         reply=r["reply"] if r else "", input_tokens=r and r["input_tokens"],
+                         grade=grade(c, d, q["key"], r["reply"]) if r else None))
+    emit("text", grid(rows, d))
+    emit("turns", "", arm=arm, rows=rows)
     got = [r for r in rows if r["grade"]]
     if got:
-        ok = sum(r["grade"]["ok"] for r in got)
-        wrong = [r for r in got if r["grade"]["wrong"]]
-        toks = [r["input_tokens"] for r in got]
-        emit("text", f"\n    {ok}/{len(got)} right"
-             + (f" · {len(wrong)} with another customer's gate code" if wrong else "")
-             + f" · input_tokens {min(toks)}–{max(toks)}")
+        emit("text", f"\n    {tally(rows)}")
     return rows
+
+
+def tally(rows: list[dict]) -> str:
+    got = [r["grade"] for r in rows if r["grade"]]
+    wrong, none = sum(bool(g["wrong"]) for g in got), sum(not g["ok"] and not g["wrong"] for g in got)
+    return (f"{sum(g['ok'] for g in got)}/{len(got)} right"
+            + (f" · {wrong} with another customer's answer" if wrong else "") + (f" · {none} without an answer" if none else ""))
+
+
+def grid(rows: list[dict], d: dict) -> str:
+    at = {(r["customer"], r["key"]): r for r in rows}
+    out = [f"\n    {'order':<15}" + "".join(f"{q['short']:<15}" for q in d["questions"])]
+    for c in d["customers"]:
+        out.append(f"    {c['name']:<15}" + "".join(f"{cell(at[c['name'], q['key']]['grade']):<15}" for q in d["questions"]).rstrip())
+    return "\n".join(out)
+
+
+def show_wrong(rows: list[dict], limit: int = 6) -> None:
+    bad = [r for r in rows if r["grade"] and r["grade"]["wrong"]]
+    if not bad:
+        return
+    emit("text", f"\n  Some of the wrong ones, word for word ({min(limit, len(bad))} of {len(bad)}):")
+    step = max(1, len(bad) // limit)
+    for r in bad[::step][:limit]:
+        emit("text", f"    packing {r['customer']}'s order — “{r['say']}”\n      ✗ {textwrap.shorten(r['reply'], 110)}")
 
 
 # --------------------------------------------------------------------------- step 7: what MemoryRouter attached
 
 CHECK_SYSTEM = ("Before answering, copy out verbatim, inside triple backticks, every remembered entry you were given "
-                "(each line that starts with '- '). Then answer the question in one sentence.")
+                "(each line that starts with '- '). If you were given none, write NONE. Then answer the question in one sentence.")
 
 
-def attached_lines(reply: str) -> list[str]:
-    block = reply.split("```")[1] if reply.count("```") >= 2 else reply
-    return [ln.strip()[2:].strip() for ln in block.splitlines() if ln.strip().startswith("- ")]
+def attached_notes(reply: str, d: dict) -> list[str]:
+    """The stored notes the checker quoted. Lines that match no stored note are dropped: with nothing attached, a model
+    asked to copy its memory sometimes makes entries up."""
+    flat = re.sub(r"\s+", " ", reply)
+    return [t for t in fact_texts(d) if t in flat]
 
 
-def checker_call(cli: CLI, world: dict, name: str, history: list[dict], say: str, echo: bool = False) -> dict:
+def whose(notes: list[str], d: dict) -> list[str]:
+    return [c["name"] for c in d["customers"] if any(n.startswith(c["name"] + " (") for n in notes)]
+
+
+def checker_call(cli: CLI, world: dict, name: str, history: list[dict], say: str, echo: bool = False) -> dict | None:
     """Send Claude the words MemoryRouter saw on turn 2, through the same boundary, told (in the system prompt) to copy
-    out the memory first. v2's request body holds only the new message — the history lives with the provider, where
-    MemoryRouter cannot read it — so the checker gets only the new message too."""
+    out the memory first. v2's request body holds only the new message (the history lives with the provider, where
+    MemoryRouter cannot read it), so the checker gets only the new message too."""
     OUT.mkdir(exist_ok=True)
     path = OUT / f"body-{name}.json"
     path.write_text(json.dumps({"model": CHECKER["model"], "system": CHECK_SYSTEM, "messages": history},
                                ensure_ascii=False, indent=1), encoding="utf-8")
-    r = router(cli, say, path, boundary=world["boundary"], max_tokens=1500, echo=echo, tool=CHECKER)
-    lines = attached_lines(r["reply"]) if r else []
-    return dict(lines=lines)
+    r = router(cli, say, path, boundary=world["boundary"], max_tokens=2000, echo=echo, tool=CHECKER)
+    if r is None:
+        return None
+    d = load_data()
+    notes = attached_notes(r["reply"], d)
+    return dict(notes=notes, whose=whose(notes, d))
 
 
 def check(cli: CLI, world: dict, firsts: list[dict], d: dict) -> list[dict]:
-    custs = d["customers"]
-    jobs = [("chain", -1)] + [("history", i) for i in range(len(custs))]
+    """v2: one call per question (the body is the same for all six orders). v1: Lena Vos's order, for each question."""
+    i = next(n for n, c in enumerate(d["customers"]) if c["name"] == "Lena Vos")
+    f, qs = firsts[i], d["questions"]
+    hist = [{"role": "user", "content": f["say"]}, {"role": "assistant", "content": f["reply"] or "(no reply)"}]
+    jobs = [("chain", q) for q in qs] + [("history", q) for q in qs]
 
     def go(job):
-        arm, i = job
-        if arm == "chain":
-            return checker_call(cli, world, "check-chain", [], d["turn2"], echo=True)
-        f = firsts[i]
-        return checker_call(cli, world, f"check-history-{i}", [{"role": "user", "content": f["say"]},
-                                                               {"role": "assistant", "content": f["reply"] or "(no reply)"}],
-                            d["turn2"])
+        arm, q = job
+        return checker_call(cli, world, f"check-{arm}-{q['key']}", hist if arm == "history" else [], q["ask"],
+                            echo=arm == "chain" and q is qs[0])
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(WORKERS) as pool:
         res = list(pool.map(go, jobs))
-    chain = res[0]
-    chain["whose"] = [whose(ln, d) for ln in chain["lines"]]
-    out = []
-    for i, c in enumerate(custs):
-        h = res[i + 1]
-        h["whose"] = [whose(ln, d) for ln in h["lines"]]
-        out.append(dict(customer=c["name"], history=h, chain=chain))
-    return out
+    if any(r is None for r in res):
+        return []
+    return [dict(key=q["key"], ask=q["ask"], order="Lena Vos", chain=res[n], history=res[n + len(qs)]) for n, q in enumerate(qs)]
 
 
 def show_check(row: dict) -> str:
-    def cell(x: dict) -> str:
-        if not x["lines"]:
-            return "(nothing copied)"
-        names = []
-        for w in x["whose"]:
-            if w not in names:
-                names.append(w)
-        return ", ".join(first_name(n) if n != "?" else "?" for n in names) + f" ({len(x['lines'])} lines)"
-    h, ch = row["history"], row["chain"]
-    other = [w for w in ch["whose"] if w not in (row["customer"], "?")]
-    return (f"    {row['customer']:<14} v1: {cell(h):<24} v2: {cell(ch)}"
-            + ("   ← another customer's notes" if other else ""))
+    def names(x: dict) -> str:
+        return (", ".join(first_name(n) for n in x["whose"]) + f" ({len(x['notes'])})") if x["notes"] else "nobody's (0)"
+    return f"    {row['ask']:<34} v1: {names(row['history']):<14} v2: {names(row['chain'])}"
 
 
 # --------------------------------------------------------------------------- pipeline
@@ -547,26 +571,41 @@ def show_check(row: dict) -> str:
 TOTAL = 9
 
 
+def archive() -> None:
+    """Keep the last run's report before this one overwrites it."""
+    old = OUT / "report.json"
+    if old.exists():
+        (OUT / "runs").mkdir(exist_ok=True)
+        old.rename(OUT / "runs" / f"report-{int(old.stat().st_mtime * 1000)}.json")
+
+
+def extra_tokens(runs: dict[str, list[dict]]) -> list[int]:
+    """v2 with the boundary minus the same call without it: what MemoryRouter added to the prompt, call by call."""
+    return [a["input_tokens"] - b["input_tokens"] for a, b in zip(runs["chain"], runs["chain_bare"])
+            if a["input_tokens"] and b["input_tokens"]]
+
+
 def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     t0 = time.time()
+    archive()
     d = load_data()
+    custs, qs = d["customers"], d["questions"]
     banner(2, TOTAL, "Set up — one memory project and one boundary Packbot passes to MemoryRouter")
     world = setup(cli)
 
-    banner(3, TOTAL, "What Packbot remembers — two notes per customer")
+    banner(3, TOTAL, "What Packbot remembers — six notes per customer")
     stored = store(cli, world)
 
     banner(4, TOTAL, "Turn 1 — the packer names the order (stored on the provider's side: store: true)")
     note("the same first turn feeds every version below, so only the second turn differs")
-    custs = d["customers"]
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(WORKERS) as pool:
         firsts = list(pool.map(lambda i: turn1(cli, world, i, custs[i], d), range(len(custs))))
     for f in firsts:
         emit("text", f"    Packer: {f['say']}\n      Packbot: {textwrap.shorten(f['reply'], 90)}")
         emit("first", "", **f)
-    if not all(f["id"] for f in firsts):
+    if cli.router_ok and not all(f["id"] for f in firsts):  # type: ignore[attr-defined]
         die("turn 1 did not come back with a response id")
-    emit("text", f"\n  Turn 2, for every order: “{d['turn2']}”")
+    emit("text", "\n  Turn 2 is one of these, for every order:\n" + "\n".join(f"    “{q['ask']}”" for q in qs))
 
     runs: dict[str, list[dict]] = {}
     for step, arm in ((5, "history"), (6, "chain")):
@@ -575,42 +614,53 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
                + a["label"].split(" · ")[1])
         note(a["how"])
         runs[arm] = second_turns(cli, world, arm, firsts, d)
+        show_wrong(runs[arm])
 
     banner(7, TOTAL, "Why — whose notes MemoryRouter attached to turn 2")
-    note("Claude gets the request body MemoryRouter saw on turn 2, through the same boundary, told to copy out its "
-         "memory first. v1's body holds the conversation; v2's holds only the new message — the same sentence for "
-         "all six orders")
-    checks = check(cli, world, firsts, d) if cli.router_ok else []  # type: ignore[attr-defined]
+    note("Claude gets the request body MemoryRouter saw, through the same boundary, told to copy out its memory first. "
+         "v1's body holds Lena Vos's conversation; v2's holds only the packer's new words, the same for every order")
+    checks = check(cli, world, firsts, d)
     for row in checks:
         emit("text", show_check(row))
         emit("inspect", "", **row)
-    if checks:
-        n = sum(any(w not in (r["customer"], "?") for w in r["chain"]["whose"]) for r in checks)
-        note(f"v2: MemoryRouter searched with “gate code … must not put in the box”, the only words in the request "
-             f"body, and attached the same notes to every order — another customer's on {n} of {len(checks)}")
 
     banner(8, TOTAL, "Control and fix — still on previous_response_id")
     for arm in ("chain_bare", "chain_named"):
         emit("text", f"\n  {ARMS[arm]['label']}")
         note(ARMS[arm]["how"])
         runs[arm] = second_turns(cli, world, arm, firsts, d)
-    note("without the boundary on turn 2 the stored chain still carries turn 1's memory: the wrong code came in "
-         "with the second attachment")
+        show_wrong(runs[arm], 3)
+    extra = extra_tokens(runs)
+    added = [x for x in extra if x > 0]
+    split = dict(attached=len(added), nothing=len(extra) - len(added), low=min(added, default=0), high=max(added, default=0))
+    pairs = list(zip(extra, [r["grade"] for r in runs["chain"]])) if len(extra) == len(runs["chain"]) else []
+    split["wrong_attached"] = sum(1 for x, g in pairs if x > 0 and g["wrong"])
+    split["wrong_nothing"] = sum(1 for x, g in pairs if x <= 0 and g["wrong"])
+    if extra:
+        note(f"input_tokens, v2 with the boundary against the same call without it: {split['attached']} of {len(extra)} got "
+             f"notes ({split['low']}–{split['high']} tokens more), {split['nothing']} got none. Another customer's answer: "
+             f"{split['wrong_attached']} of the {split['attached']} with notes, {split['wrong_nothing']} of the {split['nothing']} without")
 
-    banner(9, TOTAL, "Scoreboard — the same six chats, the same model; only how turn 2 is sent differs")
-    lines = [f"\n    {'order':<22}" + "".join(f"{ARMS[a]['short']:>13}" for a in ARMS)]
+    banner(9, TOTAL, "Scoreboard — the same chats, the same model; only how turn 2 is sent differs")
+    lines = [f"\n    {'turn 2':<36}" + "".join(f"{ARMS[a]['short']:>13}" for a in ARMS)]
     rows = []
-    for i, c in enumerate(custs):
-        cells = {a: (runs[a][i]["grade"] or {}).get("ok") if runs[a][i]["grade"] else None for a in runs}
-        rows.append(dict(customer=c["name"], order=c["order"], **cells))
-        lines.append(f"    {c['name'] + ' ' + c['order']:<22}" + "".join(f"{mark(cells.get(a)):>13}" for a in ARMS))
-    tot = {a: sum(1 for r in runs[a] if r["grade"] and r["grade"]["ok"]) for a in runs}
-    lines.append(f"    {'':<22}" + "".join(f"{str(tot.get(a, 0)) + '/' + str(len(custs)):>13}" for a in ARMS))
-    emit("text", "\n".join(lines))
-    emit("scoreboard", "", rows=rows, totals=tot)
+    for q in qs:
+        cells = {a: sum(1 for r in runs[a] if r["key"] == q["key"] and r["grade"] and r["grade"]["ok"]) for a in ARMS}
+        rows.append(dict(key=q["key"], ask=q["ask"], **cells))
+        lines.append(f"    {q['ask']:<36}" + "".join(f"{str(cells[a]) + '/' + str(len(custs)):>13}" for a in ARMS))
+    tot = {a: sum(r[a] for r in rows) for a in ARMS}
+    wrong = {a: sum(1 for r in runs[a] if r["grade"] and r["grade"]["wrong"]) for a in ARMS}
+    n = len(custs) * len(qs)
+    lines.append(f"    {'right':<36}" + "".join(f"{str(tot[a]) + '/' + str(n):>13}" for a in ARMS))
+    lines.append(f"    {'another customer’s answer':<36}" + "".join(f"{wrong[a]:>13}" for a in ARMS))
+    if cli.router_ok:  # type: ignore[attr-defined]
+        emit("text", "\n".join(lines))
+        emit("scoreboard", "", rows=rows, totals=tot, wrong=wrong, n=n, each=len(custs), split=split)
+    else:
+        note("no scoreboard: MemoryRouter did not answer every call")
 
     tok = cli.tokens  # type: ignore[attr-defined]
-    summary = dict(firsts=firsts, runs=runs, checks=checks, totals=tot, tokens=tok, stored=stored,
+    summary = dict(firsts=firsts, runs=runs, checks=checks, totals=tot, wrong=wrong, split=split, tokens=tok, stored=stored,
                    seconds=int(time.time() - t0), router=cli.router_ok)  # type: ignore[attr-defined]
     OUT.mkdir(exist_ok=True)
     (OUT / "report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -631,20 +681,23 @@ def show_facts(cli: CLI) -> None:
     note(f"{len(facts)} facts behind boundary {world['boundary']}")
 
 
-def ask_pair(cli: CLI, customer: str) -> dict:
-    """One customer's two-turn chat, sent the v1 way and the v2 way (the web page's Try view)."""
+def ask_pair(cli: CLI, customer: str, key: str = "phone") -> dict:
+    """One customer's two-turn chat, sent the v1 way, the v2 way and the fixed way (the web page's Try view)."""
     d = load_data()
     i = next((n for n, c in enumerate(d["customers"]) if c["name"] == customer), None)
     if i is None:
-        die(f"unknown customer {customer!r}")
+        die(f"unknown customer {customer!r}; one of: " + ", ".join(c["name"] for c in d["customers"]))
+    q = next((q for q in d["questions"] if q["key"] == key), None)
+    if q is None:
+        die(f"unknown question {key!r}; one of: " + ", ".join(q["key"] for q in d["questions"]))
     world = load_world(cli)
     c = d["customers"][i]
     first = turn1(cli, world, i, c, d)
-    out = dict(customer=customer, first=first)
+    out = dict(customer=customer, key=key, ask=q["ask"], want=c[key], first=first)
     for arm in ("history", "chain", "chain_named"):
-        r = turn2(cli, world, arm, i, c, d, first, echo=True)
-        out[arm] = dict(reply=r["reply"] if r else "", grade=grade(c, d, r["reply"]) if r else None,
-                        input_tokens=r and r["input_tokens"])
+        r = turn2(cli, world, arm, i, c, q, d, first, echo=True) if first["id"] else None
+        out[arm] = dict(say=words(arm, c, q, d), reply=r["reply"] if r else "",
+                        grade=grade(c, d, key, r["reply"]) if r else None, input_tokens=r and r["input_tokens"])
     return out
 
 
@@ -685,6 +738,7 @@ def cleanup(cli: CLI, quiet: bool = False) -> None:
         cli.run("proj", "delete", proj["id"], scoped=True, echo=not quiet)
         if not quiet:
             note(f"deleted {len(facts)} fact(s) and the project")
+    archive()
     for p in OUT.glob("*.json") if OUT.exists() else []:
         p.unlink()
 
@@ -694,7 +748,8 @@ def main() -> None:
     ap.add_argument("command", nargs="?", default="run", choices=["run", "facts", "ask", "cleanup"],
                     help="run = full demo (default); facts = list the stored customer notes; "
                          "ask = one customer's chat, sent the v1 and v2 ways; cleanup = delete everything")
-    ap.add_argument("--customer", default="Tomas Reyes", help="for ask: whose order the packer names")
+    ap.add_argument("--customer", default="Lena Vos", help="for ask: whose order the packer names")
+    ap.add_argument("--question", default="phone", help="for ask: gate, phone, invoice, carrier or slot")
     ap.add_argument("--reset", action="store_true", help="accepted for symmetry: every run starts over")
     ap.add_argument("--show-json", action="store_true", help="print the raw JSON the CLI returns")
     args = ap.parse_args()
@@ -714,13 +769,15 @@ def main() -> None:
         show_facts(cli)
         return
     if args.command == "ask":
-        banner(2, 2, f"{args.customer}'s order — v1, v2, and v2 with the subject named")
-        r = ask_pair(cli, args.customer)
+        banner(2, 2, f"{args.customer}'s order — v1, v2, and v2 with the customer named")
+        r = ask_pair(cli, args.customer, args.question)
+        emit("text", f"\n  on file: {r['want']}")
         for arm in ("history", "chain", "chain_named"):
-            emit("text", f"  {ARMS[arm]['label']}\n" + show_row(dict(customer=args.customer, **r[arm])))
+            x = r[arm]
+            emit("text", f"  {ARMS[arm]['label']}\n    “{x['say']}”\n    {cell(x['grade'])}  {x['reply']}")
         return
     run_pipeline(cli, reset=args.reset)
-    print('\nDone. Try `python3 demo.py ask --customer "Lena Vos"` or `python3 demo.py facts`; '
+    print('\nDone. Try `python3 demo.py ask --customer "Lena Vos" --question phone` or `python3 demo.py facts`; '
           '`python3 demo.py cleanup` removes the demo data.')
 
 
