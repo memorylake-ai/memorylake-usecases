@@ -1,32 +1,33 @@
 #!/usr/bin/env python3
-"""deck-chart-memory — the numbers are in the deck; the index does not read them.
+"""deck-chart-memory — the numbers are in the deck file; what is not printed on the slide does not reach memory.
 
 The growth team at Larkhaven Outdoor (a fictional outdoor-gear brand) keeps its monthly results where marketers
-keep them: in review decks, as native PowerPoint charts with a data label on every bar. The decks go into shared
-memory so that everyone's assistant (an ordinary model call through MemoryRouter with `--boundary`) can answer
-"what was the affiliate CPA in September?" from them.
+keep them: in review decks, as native PowerPoint charts. The decks go into shared memory so that everyone's assistant
+(an ordinary model call through MemoryRouter with `--boundary`) can answer "what was the affiliate CPA in September?"
+from them.
 
-A native chart is not a picture: its numbers are stored in the .pptx itself (the chart XML caches every value, and
-an embedded workbook holds the table). MemoryLake's index still treats the chart as an image: a figure item with an
-empty text and a vision summary that names the highest bar, the lowest and one or two more. That summary is all
-MemoryRouter attaches, so the assistant can say which channel was cheapest but not what affiliate cost. The habit
-teams reach for, typing the numbers into the speaker notes "so search finds them", does nothing: the notes are not
-in the index at all. What works is reading the chart's own data out of the deck (`chart_tables()`, standard library
-zipfile + XML, about 40 lines) and storing it next to the deck as a CSV: the same questions come back right.
+A native chart carries its numbers in the .pptx itself (the chart XML caches every value, and an embedded workbook
+holds the table). A new chart starts out without data labels, so the slide shows bars and an axis. MemoryLake's index
+looks at the slide: with no labels printed it can only judge the bars by eye ("about 89", where the deck says 88.60) or
+say which bar is higher and give no number at all. The habit teams reach for, typing the numbers into the speaker notes
+"so search finds them", does nothing: the notes are not in the index. Two things work: switching data labels on before
+saving the deck, or, for decks that already exist, reading the chart's own data out of the file (`read_deck()`, standard
+library zipfile + XML) and storing it next to the deck as a CSV.
 
 The demo shows:
-  · what each .pptx holds (`chart_tables()` reads every chart's cached values; the notes slide text) and what the
-    index keeps for it (`search --types document`): document summary, every item's text, summary and chunks, and
-    how many of the chart's values are anywhere in it;
+  · what each .pptx holds (`read_deck()` reads every chart's cached values; the notes slide text) and what the index
+    keeps for it (`search --types document`): how many of the chart's values are anywhere in that text, and how many
+    are there only as an estimate;
   · six questions the team asks (two look-ups, a threshold list, the biggest rise, a top three, a gap between two
-    channels), through three boundaries — the decks as saved, the decks with the numbers in the speaker notes, and
-    the decks plus the CSV read out of them — each asked several times and graded against the deck data; a checker
-    call (Claude copies out what it was given) shows what MemoryRouter attached for every question.
+    channels), through four boundaries — the decks as saved, with the numbers in the speaker notes, with data labels
+    on, and with the CSV read out of them — each asked several times and graded against the deck data; a checker call
+    (Claude copies out what it was given) shows what MemoryRouter attached for every question.
 
-What MemoryRouter attaches, and what a summary says, vary from run to run; the README reports totals over all runs.
+What MemoryRouter attaches, and what the index says about a chart, vary from run to run; the README reports totals over
+all runs.
 
 Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key. Router
-calls are billed to your MemoryLake balance (72 calls per run, roughly 40,000 tokens).
+calls are billed to your MemoryLake balance (96 calls per run).
 """
 from __future__ import annotations
 
@@ -233,7 +234,8 @@ MODEL = "gpt-4o-mini"             # answers: router chat (OpenAI Chat Completion
 CHECK_MODEL = "claude-haiku-4-5"  # checker: router messages, copies out what it was given
 RUNS = 3                          # answers per question per boundary
 CHECKS = 1                        # checker calls per question per boundary
-ARMS = ("as-saved", "notes", "with-data")
+ARMS = ("as-saved", "notes", "labelled", "with-data")
+SUFFIX = {"notes": "-notes.pptx", "labelled": "-labelled.pptx"}  # every other kind stores the deck as saved
 
 
 # --------------------------------------------------------------------------- data
@@ -262,7 +264,7 @@ def arm_files(d: dict, arm: str) -> list[str]:
     kind = d["arms"][arm]["kind"]
     out = []
     for f in d["figures"]:
-        out.append(f["file"] + ("-notes.pptx" if kind == "notes" else ".pptx"))
+        out.append(f["file"] + SUFFIX.get(kind, ".pptx"))
         if kind == "data":
             out.append(f["file"] + "-chart-data.csv")
     return out
@@ -276,7 +278,8 @@ def fig_of(d: dict, name: str) -> dict | None:
 
 
 def file_kind(name: str) -> str:
-    return "chart data (CSV)" if name.endswith(".csv") else "deck + notes" if name.endswith("-notes.pptx") else "deck"
+    return ("chart data (CSV)" if name.endswith(".csv") else "deck + notes" if name.endswith("-notes.pptx")
+            else "labelled deck" if name.endswith("-labelled.pptx") else "deck")
 
 
 def short_file(d: dict, name: str) -> str:
@@ -300,9 +303,12 @@ def value(d: dict, ref: list) -> float:
 
 # --------------------------------------------------------------------------- grading
 
-# A figure in a reply: a number with a decimal point (every value in the decks has one), or a whole number followed
-# by % / percent / points. Years and dates are not figures.
-VAL = re.compile(r"(?<![\w.,])(\d{1,3}\.\d+|\d{1,3}(?=\s*(?:%|percent|per cent|percentage points?|points?|pp\b)))", re.I)
+# A figure in a reply: a number with a decimal point (every value in the decks has one), or a whole number marked as an
+# amount ($31, 3%, 2 points, about 31, "was 31", "(31)"). Years and dates are not figures.
+VAL = re.compile(r"(?<![\w.,])(\d{1,3}\.\d+|(?:(?<=\$)|(?<=~)|(?<=\babout )|(?<=\baround )|(?<=\bnear )|(?<=\broughly )|"
+                 r"(?<=\bapproximately )|(?<=\bat )|(?<=\bwas )|(?<=\bis )|(?<=\bof )|(?<=\bfrom )|(?<=\bto )|(?<=\bby )|"
+                 r"(?<=\())\d{1,3}(?![\d.,]*\d)|\d{1,3}(?=\s*(?:%|percent|per cent|percentage points?|points?|"
+                 r"pp\b|USD|dollars)))", re.I)
 NUMBER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)(?![\w])")
 NO_FIGURE = re.compile(r"\b(do not|don't|cannot|can't|unable to|not able to)\b.{0,40}\b(have|provide|determine|see|access|"
                        r"find|rank|list|give|say|tell|identify|calculate)\b|\bnot (been )?(given|provided|available|"
@@ -315,8 +321,32 @@ def same(a: float, b: float) -> bool:
     return abs(a - b) < 0.051
 
 
+NEAR = 0.10  # a figure that is not the deck's but within 10% of it is an estimate, not another bar's number
+
+
+def close(a: float, b: float) -> bool:
+    return abs(a - b) <= NEAR * abs(b)
+
+
+def snap(vals: list[float], targets: list[float]) -> tuple[list[float], list[str]]:
+    """Replace every figure that is near an asked one, but not equal to it, by the asked one; and list those."""
+    out, off = [], []
+    for v in vals:
+        t = min(targets, key=lambda x: abs(x - v), default=None)
+        if t is not None and not same(v, t) and close(v, t):
+            out.append(t)
+            off.append(f"{v:g} for {t:g}")
+        else:
+            out.append(v)
+    return out, off
+
+
+# "below $50" is a bound, not a figure the reply gives for the channel.
+BOUND = re.compile(r"\b(?:below|under|over|above|less than|more than|at least|at most|up to)\s+(?:about\s+)?\$?\d+(?:\.\d+)?", re.I)
+
+
 def reply_values(text: str) -> list[float]:
-    return [float(x) for x in VAL.findall(text or "")]
+    return [float(x) for x in VAL.findall(BOUND.sub(" ", text or ""))]
 
 
 def name_pattern(d: dict, cat: str) -> re.Pattern:
@@ -390,14 +420,27 @@ def truth_text(d: dict, q: dict) -> str:
 
 
 def grade(d: dict, q: dict, reply: str) -> dict:
+    """`verdict_of`, with one more outcome: estimate = the answer is complete and on the right bars, but at least one of
+    its figures is only close to the deck's (within 10%): $31 or "about 89" where the deck says $31.40 and $88.60."""
+    t = truth_of(d, q)
+    vals = reply_values(reply)
+    if q["kind"] == "list":
+        vals = [v for v in vals if not same(v, limit(q))]
+    # A figure that is exactly some bar's value was read, not estimated: leave it for verdict_of to judge.
+    exact = [v for v in vals if any(same(v, x) for x in values_of(t["fig"]))]
+    rest, off = snap([v for v in vals if v not in exact], t["values"] + ([t["delta"]] if "delta" in t else []))
+    g = verdict_of(d, q, reply, exact + rest)
+    if g["verdict"] == "right" and off:
+        g["verdict"] = "estimate"
+    return dict(g, off=off)
+
+
+def verdict_of(d: dict, q: dict, reply: str, vals: list[float]) -> dict:
     """right = every asked figure (or the exact list) and nothing else; wrong = a figure that is not the asked one
     (invented, or another category's or month's), or a name that does not belong; partial = some of what was asked,
     nothing wrong; none = no figure at all."""
     t = truth_of(d, q)
     fig = t["fig"]
-    vals = reply_values(reply)
-    if q["kind"] == "list":
-        vals = [v for v in vals if not same(v, limit(q))]
     exp = t["values"] + ([t["delta"]] if "delta" in t else [])
     bad = [v for v in vals if not any(same(v, e) for e in exp)]
     got = [e for e in t["values"] if any(same(v, e) for v in vals)]
@@ -476,7 +519,7 @@ def grade(d: dict, q: dict, reply: str) -> dict:
     return dict(verdict=verdict, bad=[f"{b:g}" for b in bad], said=said)
 
 
-MARK = {"right": "✓", "wrong": "✗", "partial": "◐", "none": "·", None: "–"}
+MARK = {"right": "✓", "estimate": "≈", "wrong": "✗", "partial": "◐", "none": "·", None: "–"}
 
 
 def check_numbers(d: dict) -> None:
@@ -633,7 +676,7 @@ def setup(cli: CLI) -> dict:
         b = cli.run("boundary", "create", "--name", f"Marketing assistant: {d['arms'][arm]['short']}",
                     "--custom-id", cid(arm), "--projects", p["id"], scoped=True)
         world["project"][arm], world["boundary"][arm] = p["id"], b["id"]
-    note("three projects, a boundary over each. Every answer is `router chat … --boundary` and MemoryRouter picks "
+    note("four projects, a boundary over each. Every answer is `router chat … --boundary` and MemoryRouter picks "
          "what to attach")
     emit("world", "", **world)
     return world
@@ -701,20 +744,22 @@ def file_path(name: str) -> Path:
 
 def show_decks(d: dict) -> list[dict]:
     """What is inside each .pptx: the slide title, the chart's values, the speaker notes."""
-    lines = [f"\n  {d['review']} — two decks, one native chart each, a data label on every bar:"]
+    lines = [f"\n  {d['review']} — two decks, one native chart each:"]
     decks = []
     for f in d["figures"]:
-        for name in (f["file"] + ".pptx", f["file"] + "-notes.pptx"):
+        for name in (f["file"] + ".pptx", f["file"] + "-notes.pptx", f["file"] + "-labelled.pptx"):
             slides = read_deck((DATA / name).read_bytes())
             vals = [v for s in slides for c in s["charts"] for x in c["series"] for v in x["values"]]
             notes = " ".join(s["notes"] for s in slides).strip()
             decks.append(dict(name=name, fig=f["id"], title=slides[0]["title"], values=len(vals), notes=notes,
                               notes_values=len(values_in(f, notes)), matches=sorted(vals) == sorted(values_of(f))))
             if name.endswith("-notes.pptx"):
-                lines.append(f"    {name:<30} the same slide; speaker notes: “{notes[:96]}…” ({len(values_in(f, notes))} values)")
+                lines.append(f"    {name:<33} the same slide; speaker notes: “{notes[:96]}…” ({len(values_in(f, notes))} values)")
+            elif name.endswith("-labelled.pptx"):
+                lines.append(f"    {name:<33} the same slide with data labels switched on")
             else:
-                lines.append(f"    {name:<30} chart {f['id']}: {slides[0]['title']}")
-                lines.append(f"    {'':<30} read_deck(): the chart XML caches {len(vals)} values — "
+                lines.append(f"    {name:<33} chart {f['id']}: {slides[0]['title']} (no data labels)")
+                lines.append(f"    {'':<33} read_deck(): the chart XML caches {len(vals)} values — "
                              + ", ".join(f"{c} {'/'.join(f'{v:g}' for v in vs)}" for c, vs in f["values"].items()))
     if not all(x["matches"] for x in decks):
         die("the decks in data/ do not hold the values in data/campaign.json; run `python3 data/make_decks.py`")
@@ -724,7 +769,7 @@ def show_decks(d: dict) -> list[dict]:
 
 def store(cli: CLI, world: dict) -> None:
     d = load_data()
-    missing = [f["file"] + s for f in d["figures"] for s in (".pptx", "-notes.pptx") if not (DATA / (f["file"] + s)).exists()]
+    missing = [f["file"] + s for f in d["figures"] for s in (".pptx", "-notes.pptx", "-labelled.pptx") if not (DATA / (f["file"] + s)).exists()]
     if missing:
         die(f"missing {', '.join(missing)}; run `python3 data/make_decks.py`")
     decks = show_decks(d)
@@ -736,14 +781,17 @@ def store(cli: CLI, world: dict) -> None:
         lines.append(f"  project “{d['arms'][arm]['short']}”: " + ", ".join(arm_files(d, arm)))
     emit("text", "\n".join(lines))
     files = list(dict.fromkeys(f for arm in ARMS for f in arm_files(d, arm)))
-    items: dict[str, str] = {}
     t0 = time.time()
-    for k, f in enumerate(files):
-        items[f] = cli.run("lib", "upload", os.path.relpath(file_path(f)), "--name", lib_name(f), "--on-conflict",
-                           "overwrite", echo=k in (0, 2))["item_id"]
-    note(f"{len(files)} files uploaded to the Library; each project imports its own (the with-data project imports the "
+
+    def upload(k: int, f: str) -> tuple[str, str]:
+        return f, cli.run("lib", "upload", os.path.relpath(file_path(f)), "--name", lib_name(f), "--on-conflict",
+                          "overwrite", echo=k < 2)["item_id"]
+
+    with ThreadPoolExecutor(4) as pool:
+        items = dict(pool.map(lambda job: upload(*job), enumerate(files)))
+    note(f"{len(files)} files uploaded to the Library; each project imports its own (the chart-data project imports the "
          "same deck files as the as-saved one, plus the CSVs)")
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(len(ARMS)) as pool:
         for fut in [pool.submit(import_arm, cli, world, arm, items) for arm in ARMS]:
             fut.result()
     note(f"all documents indexed in {int(time.time() - t0)} s (charts are looked at by a vision model on import)")
@@ -762,26 +810,34 @@ def values_in(fig: dict | None, text: str) -> list[float]:
     return [v for v in values_of(fig) if any(same(v, n) for n in nums)]
 
 
-APPROX = re.compile(r"~\s*(\d+(?:\.\d+)?)")
-
-
-def estimates(fig: dict | None, text: str) -> list[dict]:
-    """Values the index estimated from the bar heights instead of reading them (written "~30"), paired with what the
-    deck data says: a figure text line that names a category gives its ~values in series order."""
+def estimates(d: dict, fig: dict | None, text: str) -> list[dict]:
+    """Values the index judged off the bar heights instead of reading them: a number written right after a category's
+    name, or before it ("Display highest at about 89", "about $47 for paid search"), that is near the category's value
+    but not equal to it."""
     if not fig:
         return []
-    out = []
-    for line in (text or "").splitlines():
-        for cat, vals in fig["values"].items():
-            if cat.lower() in line.lower():
-                for k, x in enumerate(APPROX.findall(line)[:len(vals)]):
-                    out.append(dict(cat=cat, series=fig["series"][k], est=float(x), actual=vals[k]))
-    return out
+    exact, best = values_in(fig, text), {}
+    for cat, vals in fig["values"].items():
+        found = []
+        for m in name_pattern(d, cat).finditer(text or ""):
+            gap = re.match(r"([^.;|\n\d]{0,45}?)[$~]?(\d{1,3}(?:\.\d+)?)(?![\w])", text[m.end():])
+            if gap and not named(d, fig, gap.group(1)):
+                found.append(float(gap.group(2)))
+            before = re.search(r"(\d{1,3}(?:\.\d+)?) for (?:the )?$", text[:m.start()])
+            if before:
+                found.append(float(before.group(1)))
+        for est in found:
+            v = min(vals, key=lambda x: abs(x - est))
+            if v in exact or not close(est, v):
+                continue
+            if (cat, v) not in best or abs(est - v) > abs(best[cat, v]["est"] - v):
+                best[cat, v] = dict(cat=cat, series=fig["series"][vals.index(v)], est=est, actual=v)
+    return list(best.values())
 
 
 def index_docs(cli: CLI, project: str, query: str, echo: bool = False) -> list[dict]:
     """Every document `search --types document` returns for the project, with all the text the index holds for it:
-    the document summary and, for every item, its text, its summary and its highlighted chunks."""
+    the document summary and, for every item, its text, its caption, its summary and its highlighted chunks."""
     res = cli.run("search", query, "--projects", project, "--types", "document", "--top-k", "8",
                   scoped=True, echo=echo) or {}
     out = []
@@ -791,7 +847,8 @@ def index_docs(cli: CLI, project: str, query: str, echo: bool = False) -> list[d
         for it in doc.get("items") or []:
             chunks = "\n".join((ch.get("text") or "") for ch in (it.get("highlight") or {}).get("chunks") or []).strip()
             items.append(dict(type=it.get("type"), text=(it.get("text") or "").strip(),
-                              summary=(it.get("summary_text") or "").strip(), chunks=chunks,
+                              summary=(it.get("summary_text") or "").strip(),
+                              caption=(it.get("caption") or "").strip(), chunks=chunks,
                               questions=it.get("prequestion_list") or []))
         out.append(dict(name=name, source_type=doc.get("source_type"),
                         summary=(doc.get("document_summary") or "").strip(), items=items))
@@ -810,14 +867,15 @@ def figure_view(d: dict, doc: dict, arm: str) -> dict:
     figs = [i for i in doc["items"] if i["type"] == "figure"]
     fig_text = "\n".join(i["text"] for i in figs if i["text"])
     fig_summary = " ".join(strip_name(i["summary"], doc["name"]) for i in figs if i["summary"])
+    fig_caption = " ".join(" ".join(i["caption"].split()) for i in figs if i["caption"])
     page = [(i["type"], i["chunks"]) for i in doc["items"] if i["chunks"]]
     summary = strip_name(doc["summary"], doc["name"])
-    blob = "\n".join([summary, fig_text, fig_summary] + [t for _, t in page])
+    blob = "\n".join([summary, fig_text, fig_caption, fig_summary] + [t for _, t in page])
     found = values_in(fig, blob)
     return dict(name=doc["name"], arm=arm, fig=fig["id"] if fig else "?", kind=file_kind(doc["name"]),
                 source_type=doc["source_type"], summary=summary, figure_items=len(figs), figure_text=fig_text,
-                figure_summary=fig_summary, page=page, found=found, in_figure_text=values_in(fig, fig_text),
-                total=len(values_of(fig)) if fig else 0, estimates=estimates(fig, fig_text),
+                figure_summary=fig_summary, figure_caption=fig_caption, page=page, found=found, in_figure_text=values_in(fig, fig_text),
+                total=len(values_of(fig)) if fig else 0, estimates=estimates(d, fig, blob),
                 notes_in_index=(NOTES_MARK in blob.lower()) if doc["name"].endswith("-notes.pptx") else None)
 
 
@@ -829,6 +887,9 @@ def show_figure(d: dict, v: dict) -> None:
         if len(ft) == 1:
             ft = _wrap(ft[0], 88)
         lines.append("    chart (figure item), text read off it:  " + ("\n" + " " * 44).join(ft or ["(empty)"]))
+        if v["figure_caption"]:
+            lines.append("    chart (figure item), caption:  " + "\n                                   ".join(
+                _wrap(v["figure_caption"], 80)))
         if v["figure_summary"] and v["figure_summary"] != v["summary"]:
             lines.append("    chart (figure item), summary:  " + "\n                                   ".join(
                 _wrap(v["figure_summary"], 80)))
@@ -844,8 +905,8 @@ def show_figure(d: dict, v: dict) -> None:
                      + ("in the index" if v["notes_in_index"] else "not anywhere in the index"))
     if v["estimates"]:
         worst = max(v["estimates"], key=lambda e: abs(e["est"] - e["actual"]))
-        lines.append(f"    values estimated from the bar heights (written ~): {len(v['estimates'])}; the furthest off: "
-                     f"{worst['cat']}, {worst['series']} ~{worst['est']:g} (deck: {worst['actual']:g})")
+        lines.append(f"    values only estimated off the bar heights: {len(v['estimates'])}; the furthest off: "
+                     f"{worst['cat']} {worst['est']:g} (deck: {worst['actual']:g})")
     lines.append(f"    chart values that are anywhere in this text: {len(v['found'])} of {v['total']}"
                  + (f"  ({', '.join(f'{x:g}' for x in v['found'])})" if v["found"] else ""))
     emit("text", "\n".join(lines))
@@ -889,15 +950,28 @@ def per_arm(d: dict, views: list[dict]) -> dict:
             found += len({x for v in vs for x in v["found"]})
             total += len(values_of(f))
         notes = [v["notes_in_index"] for v in views if v["arm"] == arm and v["notes_in_index"] is not None]
+        exact = {(v["fig"], x) for v in views if v["arm"] == arm for x in v["found"]}
         per[arm] = dict(found=found, total=total, docs=len([v for v in views if v["arm"] == arm]),
                         notes=len(notes), notes_in_index=sum(notes),
-                        estimated=sum(len(v["estimates"]) for v in views if v["arm"] == arm))
+                        estimated=len({(v["fig"], e["actual"]) for v in views if v["arm"] == arm
+                                       for e in v["estimates"]} - exact))
     return per
 
 
 def show_index(cli: CLI, world: dict) -> dict:
     d = load_data()
-    views = figures_in_index(cli, world)
+    want = sum(len(arm_files(d, a)) for a in ARMS)
+    # A chart is described in its own pass, which can land a little after the document is reported as processed.
+    for attempt in range(8):
+        views = figures_in_index(cli, world, echo=attempt == 0)
+        if len(views) == want and all(v["figure_summary"] for v in views if v["name"].endswith(".pptx")):
+            break
+        if attempt == 0:
+            note("some charts are not described yet; waiting for the index to finish")
+        time.sleep(8)
+    else:
+        note(f"{want - len([v for v in views if v['figure_summary'] or v['name'].endswith('.csv')])} file(s) still have no "
+             "chart summary after a minute; going on with what the index holds now")
     if not views:
         die("search did not return the decks yet; run again in a minute")
     for v in views:
@@ -906,9 +980,9 @@ def show_index(cli: CLI, world: dict) -> dict:
     emit("text", "\n  chart values (all in the .pptx files) that are anywhere in the index text:\n" + "\n".join(
         f"    {d['arms'][a]['short']:<18} {per[a]['found']:>2} of {per[a]['total']}"
         + (f"   speaker notes in the index: {per[a]['notes_in_index']} of {per[a]['notes']}" if per[a]["notes"] else "")
-        + (f"   (+ {per[a]['estimated']} estimated from bar heights, written ~)" if per[a]["estimated"] else "")
+        + (f"   (+ {per[a]['estimated']} only estimated off the bar heights)" if per[a]["estimated"] else "")
         for a in ARMS))
-    note("this text is what MemoryRouter can attach for a deck — the checker in steps 5-7 copies out what it did attach")
+    note("this text is what MemoryRouter can attach for a deck — the checker in steps 5-8 copies out what it did attach")
     emit("index", "", figures=views, per=per)
     return dict(figures=views, per=per)
 
@@ -922,7 +996,10 @@ def router_call(cli: CLI, args: list[str], echo: bool) -> dict | None:
         res = cli.run("router", *args, echo=echo)
     except CLIError as e:
         if e.has("402", "insufficient", "quota", "balance", "payment required"):
-            cli.router_ok = False  # type: ignore[attr-defined]
+            with LOCK:  # calls run in parallel: say it once
+                first, cli.router_ok = cli.router_ok, False  # type: ignore[attr-defined]
+            if not first:
+                return None
             note("MemoryRouter refused the call for lack of balance on this account:")
             emit("text", "    " + str(e).splitlines()[-1][:300])
             note("model replies below are skipped; the memory steps still run. Top up in the console to see the replies.")
@@ -942,7 +1019,7 @@ def count(cli: CLI, prompt: int, reply: int) -> None:
 
 
 def write_body() -> Path:
-    """The request body every answer call uses. Written once, atomically: answer calls run 6 at a time, and a
+    """The request body every answer call uses. Written once, atomically: answer calls run 8 at a time, and a
     file being rewritten under a concurrent reader is read as empty."""
     path = OUT / "body.json"
     text = json.dumps({"model": MODEL, "messages": [{"role": "system", "content": load_data()["system"]}]},
@@ -961,7 +1038,7 @@ def answer(cli: CLI, q: dict, boundary: str, echo: bool = False) -> dict:
     res = router_call(cli, ["chat", q["say"], "--model", MODEL, "--max-tokens", "200", "--temperature", "0",
                             "--body", str(write_body().relative_to(HERE)), "--boundary", boundary], echo)
     if not res:
-        return dict(q=q["id"], reply="", prompt_tokens=0, verdict=None, bad=[], said=[])
+        return dict(q=q["id"], reply="", prompt_tokens=0, verdict=None, bad=[], said=[], off=[])
     u = res.get("usage") or {}
     text = (res["choices"][0]["message"]["content"] or "").strip()
     count(cli, u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
@@ -1011,7 +1088,9 @@ def read_attached(text: str, tokens: int = 0) -> dict:
         return dict(readable=True, entries=entries, declined=False, raw=raw, tokens=tokens, notes=notes)
     for k, m in enumerate(marks):
         body = block[m.end(): marks[k + 1].start() if k + 1 < len(marks) else len(block)]
-        body = re.sub(r"\n-\s*$", "", body.strip())
+        # Entries start with "- "; one without a file label (a note from the caller's own memory, which MemoryRouter can
+        # attach as well) is not part of this chart.
+        body = re.split(r"\n-(?:\s|$)", body.strip())[0].strip()
         name = m.group(1)
         entries.append(dict(file=name, short=short_file(d, name), text=body[:1500],
                             found=[f"{v:g}" for v in values_in(fig_of(d, name), body)]))
@@ -1035,13 +1114,13 @@ def attached_state(checks: list[dict]) -> str:
     c = next((c for c in checks if c["readable"]), None)
     if c:
         if not c["entries"]:
-            return "nothing attached"
+            return "no chart attached"
         return "attached " + ", ".join(f"{m['short']} ({len(m['found'])}/{m['total']} values)" for m in merged(c["entries"]))
     return "declined to copy (wrote NONE)" if any(c.get("declined") for c in checks) else "unreadable"
 
 
 def worst(answers: list[dict]) -> dict:
-    order = {"wrong": 0, "partial": 1, "none": 2, "right": 3, None: 4}
+    order = {"wrong": 0, "partial": 1, "estimate": 2, "none": 3, "right": 4, None: 5}
     return sorted(answers, key=lambda a: order[a["verdict"]])[0]
 
 
@@ -1049,21 +1128,23 @@ def ask_all(cli: CLI, world: dict, arm: str) -> list[dict]:
     d = load_data()
     boundary = world["boundary"][arm]
     rows = []
-    for n, q in enumerate(d["questions"]):
+    # Every call is submitted up front, 8 at a time; results are shown question by question.
+    pool = ThreadPoolExecutor(8)
+    jobs = [([pool.submit(answer, cli, q, boundary, n == 0 and k == 0) for k in range(RUNS)],
+             [pool.submit(check, cli, q, boundary, n == 0 and k == 0) for k in range(CHECKS)])
+            for n, q in enumerate(d["questions"])]
+    pool.shutdown(wait=False)
+    for q, (answers, checks) in zip(d["questions"], jobs):
+        answers = [f.result() for f in answers]
+        checks = [f.result() for f in checks]
         emit("text", f"\n  {q['id']}  {q['say']}\n      deck data: {truth_text(d, q)}")
-        first = answer(cli, q, boundary, echo=n == 0)
-        with ThreadPoolExecutor(6) as pool:
-            more = [pool.submit(answer, cli, q, boundary) for _ in range(RUNS - 1)]
-            checks = [pool.submit(check, cli, q, boundary, n == 0 and k == 0) for k in range(CHECKS)]
-            answers = [first] + [f.result() for f in more]
-            checks = [f.result() for f in checks]
         if not cli.router_ok:  # type: ignore[attr-defined]
             return rows
         state = attached_state(checks)
         emit("text", f"      checker: {state}")
         pick = worst(answers)
         emit("text", f"      answers {' '.join(MARK[a['verdict']] for a in answers)}   "
-                     + "e.g. “" + " ".join(pick["reply"].split())[:150] + "”")
+                     + "e.g. “" + " ".join(pick["reply"].split())[:170] + "”")
         rows.append(dict(q=q["id"], arm=arm, answers=answers, checks=checks))
         c = next((c for c in checks if c["readable"]), None)
         emit("asked", "", q=q["id"], arm=arm, say=q["say"], qkind=q["kind"], truth=truth_text(d, q), attached=state,
@@ -1075,7 +1156,7 @@ def ask_all(cli: CLI, world: dict, arm: str) -> list[dict]:
 
 def tally(rows: list[dict]) -> dict:
     ans = [a for r in rows for a in r["answers"] if a["verdict"]]
-    out = {k: sum(a["verdict"] == k for a in ans) for k in ("right", "wrong", "partial", "none")}
+    out = {k: sum(a["verdict"] == k for a in ans) for k in ("right", "estimate", "wrong", "partial", "none")}
     out["answers"] = len(ans)
     chk = [c for r in rows for c in r["checks"]]
     d = load_data()
@@ -1093,14 +1174,14 @@ def tally(rows: list[dict]) -> dict:
 
 def tally_line(t: dict) -> str:
     c = t["checks"]
-    return (f"{t['right']}/{t['answers']} right · {t['wrong']} wrong · {t['partial']} incomplete · "
+    return (f"{t['right']}/{t['answers']} right · {t['estimate']} estimate · {t['wrong']} wrong · {t['partial']} incomplete · "
             f"{t['none']} no figure  ·  checker: the asked figures were in what was attached {c['asked_values']}/"
             f"{c['readable']}" + (f" ({c['declined']} declined to copy)" if c["declined"] else ""))
 
 
 def instead(rows: list[dict]) -> list[str]:
     """What the assistant said instead of the right answer: one line per distinct reply, most severe first."""
-    order = ["wrong", "partial", "none"]
+    order = ["wrong", "partial", "estimate", "none"]
     seen, found = set(), []
     for r in rows:
         for a in r["answers"]:
@@ -1116,7 +1197,7 @@ def instead(rows: list[dict]) -> list[str]:
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 8
+TOTAL = 9
 LOCK = threading.Lock()
 
 
@@ -1127,7 +1208,7 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     banner(2, TOTAL, "Set up — a project for each way of keeping the decks, a boundary over each")
     world = setup(cli)
 
-    banner(3, TOTAL, "What the team keeps — two review decks with native charts; the same decks with notes; chart data read out")
+    banner(3, TOTAL, "What the team keeps — two review decks with native charts, stored four ways")
     store(cli, world)
 
     banner(4, TOTAL, "The decks in the index — what MemoryLake keeps from each file")
@@ -1135,7 +1216,7 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
 
     rows: list[dict] = []
     tallies = {}
-    for step, arm in zip((5, 6, 7), ARMS):
+    for step, arm in zip((5, 6, 7, 8), ARMS):
         banner(step, TOTAL, f"Ask through MemoryRouter — {d['arms'][arm]['label']}")
         note(f"`router chat --boundary` ({MODEL}, temperature 0), each question {RUNS}×; "
              f"a checker call ({CHECK_MODEL}) copies out what it was given")
@@ -1150,16 +1231,18 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
             emit("text", f"    speaker-notes text in what MemoryRouter attached: {c['notes']} of {c['readable']} checker readings")
         emit("tally", "", arm=arm, **tallies[arm])
 
-    banner(8, TOTAL, "Scoreboard")
+    banner(9, TOTAL, "Scoreboard")
     for arm in ARMS:
         p = index["per"][arm]
         line = f"  {d['arms'][arm]['short']:<18} in the index: {p['found']:>2}/{p['total']} values"
+        if p["estimated"]:
+            line += f" (+{p['estimated']} estimated)"
         if arm in tallies:
             line += f"  ·  {tally_line(tallies[arm])}"
         emit("text", line)
     said = instead(rows)
     if said:
-        emit("text", "\n  what the assistant said instead of the right answer (✗ wrong · ◐ incomplete · · no figure):\n"
+        emit("text", "\n  what the assistant said instead of the right answer (✗ wrong · ◐ incomplete · ≈ estimate · · no figure):\n"
              + "\n".join(said[:10]) + (f"\n    … {len(said) - 10} more in out/report.json" if len(said) > 10 else ""))
     tok = cli.tokens  # type: ignore[attr-defined]
     summary = dict(rows=rows, tallies=tallies, index=index["per"], figures=index["figures"], tokens=tok,
@@ -1177,12 +1260,12 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
 # --------------------------------------------------------------------------- read-only subcommands
 
 def show_one(cli: CLI, fid: str) -> dict:
-    """One chart as the index holds it in each of the three projects, next to the data inside the deck."""
+    """One chart as the index holds it in each of the four projects, next to the data inside the deck."""
     d = load_data()
     f = figure(d, fid)
     world = load_world(cli)
     views = figures_in_index(cli, world, figs=[f["id"]])
-    emit("text", f"\n  chart {f['id']} — {f['title']}\n  the data inside {f['file']}.pptx (read_deck(), a label on every bar): "
+    emit("text", f"\n  chart {f['id']} — {f['title']}\n  the data inside {f['file']}.pptx (read_deck()): "
          + ", ".join(f"{c} " + "/".join(f"{v:g}" for v in vs) for c, vs in f["values"].items()))
     for v in views:
         show_figure(d, v)
@@ -1240,7 +1323,7 @@ def main() -> None:
     if args.command == "deck":
         if not args.args:
             die("usage: python3 demo.py deck <A|B>")
-        banner(2, 2, f"Deck {args.args[0].upper()} — the same chart in the three projects' index")
+        banner(2, 2, f"Deck {args.args[0].upper()} — the same chart in the four projects' index")
         show_one(cli, args.args[0])
         return
     run_pipeline(cli, reset=args.reset)

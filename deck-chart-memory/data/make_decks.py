@@ -3,10 +3,13 @@
 
 For every chart it writes what the team's slide tool saves:
 
-  deck-<x>.pptx        one slide: the title and a native column chart, data labels on every bar (the chart's data
-                       is stored in the file: in the chart XML's cache and in the embedded workbook)
-  deck-<x>-notes.pptx  the same slide, with every number also typed into the speaker notes
-  deck-<x>-slide.png   a picture of the slide for the web page (never uploaded; the demo stores the .pptx files)
+  deck-<x>.pptx           one slide: the title and a native column chart without data labels, the way a new chart starts
+                          out (the chart's data is stored in the file: in the chart XML's cache and in the embedded
+                          workbook)
+  deck-<x>-notes.pptx     the same slide, with every number also typed into the speaker notes
+  deck-<x>-labelled.pptx  the same slide, with data labels switched on
+  deck-<x>-slide.png, deck-<x>-labelled-slide.png
+                          pictures of the slides for the web page (never uploaded; the demo stores the .pptx files)
 
 Larkhaven Outdoor and its numbers are fictional.
 
@@ -39,7 +42,7 @@ def font(size: int):
     return ImageFont.load_default()
 
 
-def preview(f: dict, path: Path) -> None:
+def preview(f: dict, path: Path, labels: bool) -> None:
     """A picture of the slide, drawn from the same data (only for the web page)."""
     W, H = 1280, 720
     im = Image.new("RGB", (W, H), "white")
@@ -63,7 +66,8 @@ def preview(f: dict, path: Path) -> None:
             bx = x0 + i * gw + 20 + k * bw
             by = y1 - (y1 - y0) * v / ymax
             g.rectangle((bx, by, bx + bw - 6, y1), fill=COLOURS[k])
-            g.text((bx + 2, by - 24), f"${v:.2f}" if f["unit"] == "$" else f"{v:.1f}", fill="black", font=fs)
+            if labels:
+                g.text((bx + 2, by - 24), f"${v:.2f}" if f["unit"] == "$" else f"{v:.1f}", fill="black", font=fs)
         tw = g.textlength(c, font=fs)
         g.text((x0 + i * gw + (gw - tw) / 2, y1 + 12), c, fill="black", font=fs)
     if n > 1:
@@ -82,7 +86,7 @@ def notes_text(f: dict) -> str:
     return (f"Chart data, for anyone searching later ({order}): " + "; ".join(parts) + ".")
 
 
-def deck(d: dict, f: dict, notes: bool) -> Path:
+def deck(d: dict, f: dict, notes: bool = False, labels: bool = False) -> Path:
     p = Presentation()
     p.slide_width, p.slide_height = Inches(13.333), Inches(7.5)
     # The default template carries its own author and dates; the deck's properties are the team's.
@@ -102,14 +106,15 @@ def deck(d: dict, f: dict, notes: bool) -> Path:
     chart.has_legend = len(f["series"]) > 1
     if chart.has_legend:
         chart.legend.position, chart.legend.include_in_layout = XL_LEGEND_POSITION.TOP, False
-    plot = chart.plots[0]
-    plot.has_data_labels = True
-    plot.data_labels.number_format = '"$"0.00' if f["unit"] == "$" else '0.0'
-    plot.data_labels.number_format_is_linked = False
-    plot.data_labels.font.size = Pt(12)
+    if labels:
+        plot = chart.plots[0]
+        plot.has_data_labels = True
+        plot.data_labels.number_format = '"$"0.00' if f["unit"] == "$" else '0.0'
+        plot.data_labels.number_format_is_linked = False
+        plot.data_labels.font.size = Pt(12)
     if notes:
         s.notes_slide.notes_text_frame.text = notes_text(f)
-    out = HERE / (f["file"] + ("-notes" if notes else "") + ".pptx")
+    out = HERE / (f["file"] + ("-notes" if notes else "-labelled" if labels else "") + ".pptx")
     p.save(out)
     return out
 
@@ -117,10 +122,11 @@ def deck(d: dict, f: dict, notes: bool) -> Path:
 def main() -> None:
     d = json.loads((HERE / "campaign.json").read_text(encoding="utf-8"))
     for f in d["figures"]:
-        for notes in (False, True):
-            print("wrote", deck(d, f, notes).name)
-        preview(f, HERE / (f["file"] + "-slide.png"))
-        print("wrote", f["file"] + "-slide.png")
+        for kind in ({}, {"notes": True}, {"labels": True}):
+            print("wrote", deck(d, f, **kind).name)
+        for name, labels in (("-slide.png", False), ("-labelled-slide.png", True)):
+            preview(f, HERE / (f["file"] + name), labels)
+            print("wrote", f["file"] + name)
 
 
 if __name__ == "__main__":

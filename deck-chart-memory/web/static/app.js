@@ -7,34 +7,35 @@
 
   const STEPS = [
     { n: 1, title: "Connect", sub: "API key, team, workspace", view: "connect" },
-    { n: 2, title: "Set up", sub: "three projects, three boundaries", view: "setup" },
+    { n: 2, title: "Set up", sub: "four projects, four boundaries", view: "setup" },
     { n: 3, title: "What the team keeps", sub: "two review decks", view: "memory" },
     { n: 4, title: "Decks in the index", sub: "what is kept from each file", view: "index" },
-    { n: 5, title: "Deck as saved", sub: "native charts, labelled bars", view: "as-saved" },
+    { n: 5, title: "Deck as saved", sub: "native charts, no data labels", view: "as-saved" },
     { n: 6, title: "Numbers in notes", sub: "typed into the speaker notes", view: "notes" },
-    { n: 7, title: "Deck + chart data", sub: "read out of the .pptx", view: "with-data" },
-    { n: 8, title: "Scoreboard", sub: "all calls this run", view: "score" },
+    { n: 7, title: "Data labels on", sub: "printed on the slide", view: "labelled" },
+    { n: 8, title: "Deck + chart data", sub: "read out of the .pptx", view: "with-data" },
+    { n: 9, title: "Scoreboard", sub: "all calls this run", view: "score" },
   ];
   const S = {
     data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {},
     world: null, memory: null, index: null, asked: [], tallies: {}, summary: null, unavailable: null,
     lookups: [], pick: "A", termCount: 0, lastEvent: 0, caughtUp: false,
   };
-  const ARMS = ["as-saved", "notes", "with-data"];
+  const ARMS = ["as-saved", "notes", "labelled", "with-data"];
   const armLabel = (a) => S.data?.arms?.[a]?.label || a;
   const armShort = (a) => S.data?.arms?.[a]?.short || a;
-  const MARK = { wrong: ["✗", "bad"], partial: ["◐", "bad"], right: ["✓", "ok"], none: ["·", ""] };
+  const MARK = { wrong: ["✗", "bad"], partial: ["◐", "bad"], estimate: ["≈", "bad"], right: ["✓", "ok"], none: ["·", ""] };
 
   function renderSteps() {
     const el = $("#steps");
     el.innerHTML = STEPS.map((s) => `<button class="step ${S.view === s.view ? "active" : ""} ${S.stepStatus[s.n] || ""}" data-view="${s.view}">
         <span class="n">${S.stepStatus[s.n] === "done" ? "✓" : s.n}</span><span class="t">${s.title}<small>${s.sub}</small></span></button>`).join("")
-      + `<button class="step tool ${S.view === "figure" ? "active" : ""}" data-view="figure"><span class="n">#</span><span class="t">Deck<small>one chart, three projects</small></span></button>`;
+      + `<button class="step tool ${S.view === "figure" ? "active" : ""}" data-view="figure"><span class="n">#</span><span class="t">Deck<small>one chart, four projects</small></span></button>`;
     el.querySelectorAll(".step").forEach((b) => b.addEventListener("click", () => { S.follow = false; show(b.dataset.view); }));
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, setup, memory, index, "as-saved": () => arm("as-saved"), notes: () => arm("notes"), "with-data": () => arm("with-data"), score, figure: figureTool }[S.view];
+    const r = { connect, setup, memory, index, "as-saved": () => arm("as-saved"), notes: () => arm("notes"), labelled: () => arm("labelled"), "with-data": () => arm("with-data"), score, figure: figureTool }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
   const empty = (h) => `<h1>${h}</h1><div class="empty">Run the demo first.</div>`;
@@ -43,13 +44,14 @@
   const running = () => S.st.status === "running";
   const mark = (v) => { const m = MARK[v] || ["–", ""]; return `<span class="mark ${m[1]}">${m[0]}</span>`; };
   const entry = (e) => `<span class="${e.found.length < e.total ? "bad" : ""}">${esc(e.short)} — ${e.found.length}/${e.total} values${e.found.length && e.found.length < e.total ? ` (${esc(e.found.join(", "))})` : ""}</span>`;
-  const armLine = (t) => t ? `${t.right}/${t.answers} right · ${t.wrong} wrong · ${t.partial} incomplete · ${t.none} no figure` : "";
+  const armLine = (t) => t ? `${t.right}/${t.answers} right · ${t.estimate} estimate · ${t.wrong} wrong · ${t.partial} incomplete · ${t.none} no figure` : "";
   const chkLine = (t) => t ? `checker: the asked figures were in what MemoryRouter attached ${t.checks.asked_values}/${t.checks.readable}${t.checks.declined ? ` (${t.checks.declined} declined to copy)` : ""}` : "";
   const figCard = (v) => `<div class="card ${v.found.length === v.total ? "" : "warnc"}"><h3 style="margin-top:0">chart ${esc(v.fig)} · ${esc(v.kind)} <span class="mono small muted">${esc(v.source_type)}</span> <span class="pill ${v.found.length === v.total ? "ok" : "err"}">${v.found.length} of ${v.total} values</span></h3>
       <p class="small"><b>document summary</b> ${esc(v.summary || "(none)")}</p>
       ${v.figure_items ? `<p class="small"><b>chart (figure item), text read off it</b></p><pre class="mono small wrap figtext">${esc(v.figure_text || "(empty)")}</pre>` : ""}
+      ${v.figure_caption ? `<p class="small"><b>chart (figure item), caption</b> ${esc(v.figure_caption)}</p>` : ""}
       ${v.figure_summary && v.figure_summary !== v.summary ? `<p class="small"><b>chart (figure item), summary</b> ${esc(v.figure_summary)}</p>` : ""}
-      ${(v.estimates || []).length ? `<p class="small bad"><b>${v.estimates.length} values estimated from the bar heights</b> (written ~), none printed on the chart — e.g. ${esc(v.estimates.slice().sort((x, y) => Math.abs(y.est - y.actual) - Math.abs(x.est - x.actual))[0].cat)} ~${v.estimates.slice().sort((x, y) => Math.abs(y.est - y.actual) - Math.abs(x.est - x.actual))[0].est} (deck: ${v.estimates.slice().sort((x, y) => Math.abs(y.est - y.actual) - Math.abs(x.est - x.actual))[0].actual})</p>` : ""}
+      ${(v.estimates || []).length ? `<p class="small bad"><b>${v.estimates.length} values only estimated off the bar heights</b>: ${esc(v.estimates.map((e) => `${e.cat} ${e.est} (deck: ${e.actual})`).join(", "))}</p>` : ""}
       ${(v.page || []).map(([k, t]) => k === "table" ? `<p class="small"><b>table rows</b></p><pre class="mono small wrap figtext">${esc(t)}</pre>` : `<p class="small"><b>text on the slide</b> <code>${esc(t)}</code></p>`).join("")}
       ${v.notes_in_index === null || v.notes_in_index === undefined ? "" : `<p class="small ${v.notes_in_index ? "" : "bad"}"><b>speaker notes</b> (in the file, with every value): ${v.notes_in_index ? "in the index" : "not anywhere in the index"}</p>`}
       ${v.found.length && v.found.length < v.total ? `<p class="small muted">values in this text: ${esc(v.found.join(", "))}</p>` : ""}</div>`;
@@ -71,24 +73,24 @@
         <label for="workspace">Workspace id <span class="faint">(optional)</span></label><input id="workspace" placeholder="ws-…">
         <div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="btn-connect">Connect</button>
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
-    return `<h1>The numbers are in the deck. The index does not read them.</h1>
-      <p class="lead">The growth team at Larkhaven Outdoor (fictional) keeps its monthly results in review decks — native PowerPoint charts, a data label on every bar — and saves
+    return `<h1>The numbers are in the deck. They are not on the slide.</h1>
+      <p class="lead">The growth team at Larkhaven Outdoor (fictional) keeps its monthly results in review decks — native PowerPoint charts, which start out without data labels — and saves
       the decks into shared memory so everyone's assistant can answer from them. The assistant runs on MemoryRouter: every question is an ordinary model call with
-      <code>--boundary</code> added. This demo stores the same two decks three ways — as saved, with every number typed into the speaker notes, and with each chart's own data
-      read out of the .pptx into a CSV — asks six questions through each boundary and grades every answer against the deck data. It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
+      <code>--boundary</code> added. This demo stores the same two decks four ways — as saved, with every number typed into the speaker notes, with data labels switched on, and with
+      each chart's own data read out of the .pptx into a CSV — asks six questions through each boundary and grades every answer against the deck data. It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
           <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one.</li>
           <li><b>CLI v20261015 or later</b> — <code>memorylake router</code> is new in that release.</li>
-          <li><b>Router calls are billed</b> to your MemoryLake balance: 72 calls per run (gpt-4o-mini answers, claude-haiku-4-5 checker).</li></ol>
+          <li><b>Router calls are billed</b> to your MemoryLake balance: 96 calls per run (gpt-4o-mini answers, claude-haiku-4-5 checker).</li></ol>
           <p class="muted small" style="margin-bottom:0">Use case page: <a href="https://www.memorylake.ai/en/usecase/ai-memory-for-marketing-teams" target="_blank" rel="noopener">memorylake.ai › AI memory for marketing teams</a>
           · Source: <a href="https://github.com/memorylake-ai/memorylake-usecases" target="_blank" rel="noopener">memorylake-usecases</a></p></div></div>`;
   }
 
   function setup() {
     const w = S.world;
-    return `<h1>Three projects, three boundaries</h1>
-      <p class="lead">The same two review decks, kept three ways, one project each, one boundary over each. The assistant never assembles memory itself; MemoryRouter picks what to
+    return `<h1>Four projects, four boundaries</h1>
+      <p class="lead">The same two review decks, kept four ways, one project each, one boundary over each. The assistant never assembles memory itself; MemoryRouter picks what to
       attach, call by call.</p>
       <div class="grid2"><div class="card"><dl class="kv">${ARMS.map((a) => `<dt>${esc(armLabel(a))}</dt><dd class="mono small">${esc(w?.project?.[a] || "pending")}<br><b>${esc(w?.boundary?.[a] || "pending")}</b></dd>`).join("")}</dl></div>
         <div class="card"><h3 style="margin-top:0">The team's questions</h3>
@@ -101,11 +103,11 @@
     const figs = d.figures || [];
     const decks = S.memory.decks || [], made = S.memory.made || [];
     return `<h1>${esc(d.review)} — two decks</h1>
-      <p class="lead">Each deck is one slide: a title and a native chart, a data label on every bar. The chart's numbers are stored in the .pptx itself — <code>read_deck()</code> in
+      <p class="lead">Each deck is one slide: a title and a native chart without data labels. The chart's numbers are stored in the .pptx itself — <code>read_deck()</code> in
       demo.py (standard library zipfile + XML) reads them back out of the chart XML. Project “${esc(armShort("notes"))}” holds the same decks with every number also typed into the
-      speaker notes; project “${esc(armShort("with-data"))}” holds the decks as saved plus the CSV that <code>chart_csv()</code> writes from each chart's own data.
+      speaker notes; project “${esc(armShort("labelled"))}” the same decks with data labels switched on; project “${esc(armShort("with-data"))}” holds the decks as saved plus the CSV that <code>chart_csv()</code> writes from each chart's own data.
       All go through <code>lib upload</code> + <code>proj doc import --wait</code>.</p>
-      <div class="grid2">${figs.map((f) => `<div class="card"><h3 style="margin-top:0">chart ${esc(f.id)} · <span class="mono small">${esc(f.file)}.pptx</span></h3><img class="chartimg" src="/data/${esc(f.file)}-slide.png" alt="${esc(f.title)}"></div>`).join("")}</div>
+      <div class="grid2">${figs.map((f) => `<div class="card"><h3 style="margin-top:0">chart ${esc(f.id)} · <span class="mono small">${esc(f.file)}.pptx</span></h3><img class="chartimg" src="/data/${esc(f.file)}-slide.png" alt="${esc(f.title)}, as saved"><p class="small muted">the same slide with data labels on:</p><img class="chartimg" src="/data/${esc(f.file)}-labelled-slide.png" alt="${esc(f.title)}, with data labels"></div>`).join("")}</div>
       <div class="card"><table class="lint plain"><thead><tr><th>file</th><th>what read_deck() finds in it</th></tr></thead><tbody>
         ${decks.map((x) => `<tr><td class="mono">${esc(x.name)}</td><td>${x.values} chart values${x.notes ? ` · speaker notes with ${x.notes_values} values: <span class="small muted">“${esc(x.notes.slice(0, 90))}…”</span>` : ""}</td></tr>`).join("")}
         ${made.map((m) => `<tr><td class="mono">${esc(m.csv)}</td><td>written by chart_csv() from ${esc(m.deck)}: ${m.rows} rows, ${m.values} values, ${fmt(m.bytes)} bytes</td></tr>`).join("")}
@@ -118,9 +120,9 @@
     const f = S.index.figures || [];
     const per = S.index.per || {};
     return `<h1>${h}</h1>
-      <p class="lead"><code>search --types document</code> returns, for each file, everything the index holds: the document summary, the chart's figure item (its text and summary),
+      <p class="lead"><code>search --types document</code> returns, for each file, everything the index holds: the document summary, the chart's figure item (its text, caption and summary),
       the text on the slide, table rows. This is the text MemoryRouter can attach. Chart values (all of them in the .pptx files) that are anywhere in it:
-      ${ARMS.map((a) => `<b>${esc(armShort(a))}</b> ${per[a]?.found ?? "–"} of ${per[a]?.total ?? "–"}${per[a]?.notes ? ` (speaker notes in the index: ${per[a].notes_in_index} of ${per[a].notes})` : ""}`).join(" · ")}.</p>
+      ${ARMS.map((a) => `<b>${esc(armShort(a))}</b> ${per[a]?.found ?? "–"} of ${per[a]?.total ?? "–"}${per[a]?.estimated ? ` (+${per[a].estimated} estimated)` : ""}${per[a]?.notes ? ` (speaker notes in the index: ${per[a].notes_in_index} of ${per[a].notes})` : ""}`).join(" · ")}.</p>
       ${ARMS.map((a) => `<h2>${esc(armLabel(a))}</h2><div class="grid2">${f.filter((v) => v.arm === a).map(figCard).join("")}</div>`).join("")}`;
   }
 
@@ -129,17 +131,17 @@
     const rows = S.asked.filter((r) => r.arm === name);
     if (!rows.length) return unavailable() || (running() ? waiting(h) : empty(h));
     const t = S.tallies[name];
-    const order = { wrong: 0, partial: 1, none: 2, right: 3 };
+    const order = { wrong: 0, partial: 1, estimate: 2, none: 3, right: 4 };
     return `<h1>${h}${t ? ` — ${t.right}/${t.answers} right` : ""}</h1>
       <p class="lead">Each question is answered ${S.data?.runs || 3}× by ${esc(S.data?.model)}; a checker call (${esc(S.data?.check_model)}) copies out what it was given, so you can see
-      which files MemoryRouter attached and how many of the chart's values their text held. ✓ right · ✗ wrong · ◐ incomplete · · no figure.</p>
+      which files MemoryRouter attached and how many of the chart's values their text held. ✓ right · ≈ an estimate, within 10% of the deck's figure · ✗ wrong · ◐ incomplete · · no figure.</p>
       ${rows.map((r) => {
         const pick = [...r.answers].sort((a, b) => order[a.verdict] - order[b.verdict])[0];
         return `<div class="card"><h3 style="margin-top:0">${esc(r.q)} <span class="small muted">${esc(r.say)}</span></h3>
           <div class="small">deck data: <b>${esc(r.truth)}</b></div>
           <div class="small">checker: ${r.entries?.length ? r.entries.map(entry).join(" · ") : `<code>${esc(r.attached || "—")}</code>`}</div>
           <div class="row" style="margin-top:6px"><span>answers</span> ${r.answers.map((a) => mark(a.verdict)).join(" ")}</div>
-          ${pick ? `<div class="chat"><div class="msg bot ${pick.verdict === "wrong" || pick.verdict === "partial" ? "wrong" : ""}"><span class="who">answer ${mark(pick.verdict)}</span>${esc(pick.reply)}</div></div>` : ""}</div>`;
+          ${pick ? `<div class="chat"><div class="msg bot ${["wrong", "partial", "estimate"].includes(pick.verdict) ? "wrong" : ""}"><span class="who">answer ${mark(pick.verdict)}</span>${esc(pick.reply)}</div></div>` : ""}</div>`;
       }).join("")}
       ${t ? `<div class="card hl small">${armLine(t)}<br>${chkLine(t)}</div>` : ""}`;
   }
@@ -149,19 +151,19 @@
     if (!S.summary) return running() ? waiting(h) : empty(h);
     const t = S.summary.tallies || {}, per = S.summary.index || {};
     return `<h1>${h}</h1>
-      <div class="card"><table class="lint plain"><thead><tr><th>boundary</th><th>values in the index</th><th>right</th><th>wrong</th><th>incomplete</th><th>no figure</th><th>asked figures attached</th></tr></thead><tbody>
-        ${ARMS.map((k) => `<tr><td><b>${esc(armLabel(k))}</b></td><td>${per[k] ? `${per[k].found}/${per[k].total}` : "–"}</td>${t[k] ? `<td>${t[k].right}/${t[k].answers}</td><td>${t[k].wrong}</td><td>${t[k].partial}</td><td>${t[k].none}</td><td>${t[k].checks.asked_values}/${t[k].checks.readable}</td>` : "<td>–</td><td></td><td></td><td></td><td></td>"}</tr>`).join("")}
+      <div class="card"><table class="lint plain"><thead><tr><th>boundary</th><th>values in the index</th><th>right</th><th>estimate</th><th>wrong</th><th>incomplete</th><th>no figure</th><th>asked figures attached</th></tr></thead><tbody>
+        ${ARMS.map((k) => `<tr><td><b>${esc(armLabel(k))}</b></td><td>${per[k] ? `${per[k].found}/${per[k].total}${per[k].estimated ? ` (+${per[k].estimated} estimated)` : ""}` : "–"}</td>${t[k] ? `<td>${t[k].right}/${t[k].answers}</td><td>${t[k].estimate}</td><td>${t[k].wrong}</td><td>${t[k].partial}</td><td>${t[k].none}</td><td>${t[k].checks.asked_values}/${t[k].checks.readable}</td>` : "<td>–</td><td></td><td></td><td></td><td></td><td></td>"}</tr>`).join("")}
       </tbody></table></div>
       ${(S.summary.instead || []).length ? `<div class="card"><h3 style="margin-top:0">What the assistant said instead of the right answer</h3><pre class="mono small wrap">${esc(S.summary.instead.map((x) => x.trim()).join("\n"))}</pre></div>` : ""}
       <p class="muted small">${S.summary.tokens.calls} MemoryRouter calls this run: ${fmt(S.summary.tokens.prompt)} prompt + ${fmt(S.summary.tokens.completion)} reply tokens, billed to your MemoryLake balance.
-      What MemoryRouter attaches, and what a summary says, vary from run to run; the README reports totals over all runs.</p>`;
+      What MemoryRouter attaches, and what the index says about a chart, vary from run to run; the README reports totals over all runs.</p>`;
   }
 
   function figureTool() {
     const ready = !!S.world, figs = S.data?.figures || [];
     const last = S.lookups[S.lookups.length - 1];
     return `<h1>Deck</h1>
-      <p class="lead">One chart as the index holds it in each of the three projects — deck as saved, numbers in the notes, deck + chart data — next to the data inside the deck. Read-only: searches, no model call.</p>
+      <p class="lead">One chart as the index holds it in each of the four projects — deck as saved, numbers in the notes, data labels on, deck + chart data — next to the data inside the deck. Read-only: searches, no model call.</p>
       <div class="card"><div class="row">${figs.map((f) => `<button class="chip ${S.pick === f.id ? "on" : ""}" data-pick="${esc(f.id)}">chart ${esc(f.id)}</button>`).join(" ")}</div>
         <div class="row" style="margin-top:10px"><button class="btn primary" data-act="figure" ${ready && !running() ? "" : "disabled"}>Look up</button>${ready ? "" : '<span class="muted small">Run the demo first.</span>'}</div></div>
         ${last ? `<div class="card"><h3 style="margin-top:0">chart ${esc(last.figure)} — ${esc(last.title)}</h3><p class="small mono">${Object.entries(last.values).map(([c, v]) => `${esc(c)} ${v.join(" / ")}`).join(" · ")}</p></div>
@@ -205,7 +207,7 @@
   }
   $("#btn-run").addEventListener("click", () => runDemo());
   $("#btn-cleanup").addEventListener("click", async () => {
-    if (!confirm("Delete the demo's boundaries, the three projects and the 6 files?")) return;
+    if (!confirm("Delete the demo's boundaries, the four projects and the 8 files?")) return;
     banner(""); const r = await api("/api/cleanup", {}); if (r) { S.st = r; setConn(); }
   });
 
@@ -239,8 +241,8 @@
     else if (k === "router_unavailable") S.unavailable = d.reason;
     else if (k === "done") {
       finishRunning("done"); term("dim", `── ${d.job} finished`); S.st.status = "done"; setConn();
-      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the boundaries, the three projects and the 6 files are gone from your account.", true); }
-      else if (S.caughtUp) banner("Done. Try Deck: one chart as the index holds it in each of the three projects.", true);
+      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the boundaries, the four projects and the 8 files are gone from your account.", true); }
+      else if (S.caughtUp) banner("Done. Try Deck: one chart as the index holds it in each of the four projects.", true);
       if (S.caughtUp) refreshState();
     } else if (k === "error") { if (!d.job) return; finishRunning("error"); term("error", ev.text); if (S.caughtUp) banner(ev.text); S.st.status = "error"; setConn(); refreshState(); }
     if (S.caughtUp && !["cmd", "progress", "json", "text"].includes(k)) { renderSteps(); renderStage(); }
