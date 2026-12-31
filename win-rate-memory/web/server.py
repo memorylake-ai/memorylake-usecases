@@ -147,7 +147,8 @@ APP = App()
 def data_bundle() -> dict:
     d = demo.load_data()
     return {"company": d["company"], "pack": d["pack"], "months": d["months"], "metric": d["metric"],
-            "pages": [dict(p, files={a: demo.page_file(d, p, a) for a in demo.ARMS}) for p in d["pages"]],
+            "pages": [dict(p, files={a: demo.page_file(d, p, a) for a in demo.ARMS},
+                           sources={a: demo.source_of(d, p, a) for a in demo.ARMS}) for p in d["pages"]],
             "arms": {a: dict(d["arms"][a], files=demo.arm_files(d, a)) for a in demo.ARMS},
             "questions": [dict(q, truth=demo.truth_text(d, q)) for q in d["questions"]], "prefix": demo.PREFIX,
             "runs": demo.RUNS, "checks": demo.CHECKS, "model": demo.MODEL, "check_model": demo.CHECK_MODEL}
@@ -194,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/data/"):
             name = url.path[len("/data/"):]
             d = demo.load_data()
-            pngs = {p["file"] + ".png" for p in d["pages"]}
+            pngs = {demo.source_of(d, p, a) + ".png" for p in d["pages"] for a in demo.ARMS}
             if name not in pngs:
                 return self._json({"error": "not found"}, 404)
             return self._file(demo.DATA / name)

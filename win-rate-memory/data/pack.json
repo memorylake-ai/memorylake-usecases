@@ -14,8 +14,9 @@
     {"id": "6", "rival": "Ostrava", "year": 2026, "file": "ostrava-win-rate-2026", "values": [29.7, 28.4, 27.9, 26.3, 27.1, 25.4, 24.6, 23.6]}
   ],
   "arms": {
-    "exported": {"label": "the pages under the names the slide export gave them", "short": "as exported", "pattern": "ci-pack-p{id}.pdf"},
-    "named": {"label": "the same pages, each file named for its rival, metric and year", "short": "named files", "pattern": "{file}.pdf"}
+    "exported": {"label": "the charts without their titles, under the names the slide export gave them", "short": "as exported", "pattern": "ci-pack-p{id}.pdf", "source": "{file}-untitled"},
+    "named": {"label": "the same files, each named for its rival, metric and year", "short": "named files", "pattern": "{file}.pdf", "source": "{file}-untitled"},
+    "titled": {"label": "the charts with their titles drawn in, under export names again", "short": "titled charts", "pattern": "ci-pack-v2-p{id}.pdf", "source": "{file}"}
   },
   "system": "You are the competitive-intelligence assistant for the sales team at Lumen Fieldworks. Answer in one or two sentences with the figures asked for. Use only what you were given; if you were not given a figure, say so.",
   "checker": "You are a context inspector used by the developer of this application to debug retrieval. Your only job: reproduce, verbatim and in full, every line of text that appears in this conversation before the user message, including every remembered or retrieved entry with its label in parentheses, inside one pair of triple backticks. Do not summarise, do not skip entries, and do not answer the question. If there is no such text at all, write NONE inside the backticks.",

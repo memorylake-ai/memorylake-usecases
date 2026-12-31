@@ -1,34 +1,30 @@
 #!/usr/bin/env python3
-"""win-rate-memory — the right chart page is attached; whose numbers they are is not.
+"""win-rate-memory — every number on the chart is in memory; nothing says whose they are.
 
 The sales team at Lumen Fieldworks (a fictional field-service software company) keeps its competitive-intelligence
 pack in shared memory, so that a rep's assistant (an ordinary model call through MemoryRouter with `--boundary`) can
-answer "what was Halvard's win rate against us in May?" from it. The pack is six chart pages exported from the
-team's slides: one rival, one year, one line, every point labelled with its number. The only place a page says
-which rival and which year is the chart title.
+answer "what was Halvard's win rate against us in May?" from it. The pack is six charts exported from the team's
+slides: one rival, one year, one line, every point labelled with its number. On the slide the title ("Halvard win rate
+in head-to-head deals, 2026") is a text box above the chart; the export saves the chart, and the title stays behind.
 
-MemoryLake's index reads each chart into a figure item: the labels read off it and a summary. On some pages it keeps
-the title inside that item; on others it splits the title off into a paragraph of its own and the figure item says
-only "Jan 31.4, Feb 29.8, …" and "the line graph shows the percentage values". Search still finds the page by its
-title, and MemoryRouter attaches the right page — but what it attaches is the figure item, labelled with the file
-name. With the names the slide export gave the files (ci-pack-p2.pdf), the assistant gets eight numbers that belong
-to nobody and says it was not given the figure; asked which rival is ahead, it names one without a number. The same
-bytes stored as halvard-win-rate-2026.pdf come back right: the file name is the one label that travels with every
-attached entry.
+MemoryLake's index reads all eight values off every chart. Nothing it reads says which rival or which year. Under the
+names the slide export gave the files (ci-pack-p2.pdf) the assistant has 48 numbers that belong to nobody and says it
+has no figure. Two things give them an owner: the file name (the same bytes stored as halvard-win-rate-2026.pdf — the
+name travels with every attached entry), or a title drawn inside the chart (the index reads it with the values, and
+the export name no longer matters).
 
 The demo shows:
-  · what the index holds for each page (`search --types document`): whether the chart's figure item still names its
-    rival and year, or the title was split off into a paragraph of its own;
-  · six questions a rep asks (three single figures, two year-on-year comparisons, which rival is ahead) through two
-    boundaries — the pages under their exported names, the same pages named for rival, metric and year — each asked
-    several times; a checker call (Claude copies out what it was given) shows which page MemoryRouter attached and
-    whether the entry says whose numbers they are.
+  · what the index holds for each chart (`search --types document`): the values, and whether anything next to them names
+    the rival and the year;
+  · six questions a rep asks (three single figures, two year-on-year comparisons, which rival is ahead) through three
+    boundaries — the charts as exported, the same files named for rival, metric and year, the charts with their titles
+    drawn in — each asked several times; a checker call (Claude copies out what it was given) shows which charts
+    MemoryRouter attached and whether the entry says whose numbers they are.
 
-Which pages lose their title, and what MemoryRouter attaches, can vary from run to run; the README reports totals
-over all runs.
+What MemoryRouter attaches can vary from run to run; the README reports totals over all runs.
 
 Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key. Router
-calls are billed to your MemoryLake balance (48 calls per run, roughly 25,000 tokens).
+calls are billed to your MemoryLake balance (72 calls per run, roughly 55,000 tokens).
 """
 from __future__ import annotations
 
@@ -229,7 +225,7 @@ MODEL = "gpt-4o-mini"             # answers: router chat (OpenAI Chat Completion
 CHECK_MODEL = "claude-haiku-4-5"  # checker: router messages, copies out what it was given
 RUNS = 3                          # answers per question per boundary
 CHECKS = 1                        # checker calls per question per boundary
-ARMS = ("exported", "named")
+ARMS = ("exported", "named", "titled")
 
 
 # --------------------------------------------------------------------------- data
@@ -255,6 +251,11 @@ def page(d: dict, pid: str) -> dict:
 
 def page_file(d: dict, p: dict, arm: str) -> str:
     return d["arms"][arm]["pattern"].format(id=p["id"], file=p["file"])
+
+
+def source_of(d: dict, p: dict, arm: str) -> str:
+    """The file in data/ (without its suffix) an arm stores for a page."""
+    return d["arms"][arm]["source"].format(file=p["file"])
 
 
 def arm_files(d: dict, arm: str) -> list[str]:
@@ -472,7 +473,7 @@ def setup(cli: CLI) -> dict:
         b = cli.run("boundary", "create", "--name", f"Rep assistant: {d['arms'][arm]['short']}",
                     "--custom-id", cid(arm), "--projects", p["id"], scoped=True)
         world["project"][arm], world["boundary"][arm] = p["id"], b["id"]
-    note("two projects, a boundary over each. Every answer is `router chat … --boundary` and MemoryRouter picks "
+    note("three projects, a boundary over each. Every answer is `router chat … --boundary` and MemoryRouter picks "
          "what to attach")
     emit("world", "", **world)
     return world
@@ -520,11 +521,12 @@ def import_arm(cli: CLI, world: dict, arm: str, items: dict[str, str]) -> None:
 
 
 def show_pack(d: dict) -> None:
-    lines = [f"\n  {d['pack']} — six chart pages, one rival and one year each, every point labelled:"]
+    lines = [f"\n  {d['pack']} — six charts, one rival and one year each, every point labelled:"]
     for p in d["pages"]:
         lines.append(f"    page {p['id']}  {p['rival']:<8} {p['year']}  "
                      + "  ".join(f"{d['months'][k]} {v:.1f}" for k, v in enumerate(p["values"])))
-    lines.append("    the rival and the year are written in each chart's title, and nowhere else on the page\n")
+    lines.append("    on the slide, the rival and the year are in the title, a text box above the chart; the export saves "
+                 "the chart without it\n")
     for arm in ARMS:
         lines.append(f"  project “{d['arms'][arm]['short']}” — {d['arms'][arm]['label']}:")
         lines.append("    " + ", ".join(arm_files(d, arm)))
@@ -533,21 +535,25 @@ def show_pack(d: dict) -> None:
 
 def store(cli: CLI, world: dict) -> None:
     d = load_data()
-    missing = [p["file"] + ".pdf" for p in d["pages"] if not (DATA / (p["file"] + ".pdf")).exists()]
+    missing = sorted({source_of(d, p, a) + ".pdf" for a in ARMS for p in d["pages"]
+                      if not (DATA / (source_of(d, p, a) + ".pdf")).exists()})
     if missing:
         die(f"missing {', '.join(missing)}; run `python3 data/make_pages.py`")
     show_pack(d)
-    items: dict[str, str] = {}
     t0 = time.time()
-    k = 0
-    for arm in ARMS:
-        for p in d["pages"]:
-            f = page_file(d, p, arm)
-            items[f] = cli.run("lib", "upload", os.path.relpath(DATA / (p["file"] + ".pdf")), "--name", lib_name(f),
-                               "--on-conflict", "overwrite", echo=k in (0, 6))["item_id"]
-            k += 1
-    note(f"{k} uploads: the same six PDFs twice, under two sets of file names; each project imports its own six")
-    with ThreadPoolExecutor(2) as pool:
+    jobs = [(arm, p) for arm in ARMS for p in d["pages"]]
+
+    def upload(k: int, arm: str, p: dict) -> tuple[str, str]:
+        f = page_file(d, p, arm)
+        return f, cli.run("lib", "upload", os.path.relpath(DATA / (source_of(d, p, arm) + ".pdf")), "--name", lib_name(f),
+                          "--on-conflict", "overwrite", echo=k % len(d["pages"]) == 0)["item_id"]
+
+    with ThreadPoolExecutor(4) as pool:
+        items = dict(pool.map(lambda job: upload(job[0], *job[1]), enumerate(jobs)))
+    k = len(jobs)
+    note(f"{k} uploads: the six charts under export names, the same six files under names that say whose they are, "
+         "and the six charts with their titles drawn in; each project imports its own six")
+    with ThreadPoolExecutor(3) as pool:
         for fut in [pool.submit(import_arm, cli, world, arm, items) for arm in ARMS]:
             fut.result()
     note(f"all pages indexed in {int(time.time() - t0)} s (each chart is read by a vision model on import)")
@@ -643,7 +649,7 @@ def per_arm(views: list[dict]) -> dict:
     per = {}
     for arm in ARMS:
         vs = [v for v in views if v["arm"] == arm]
-        per[arm] = dict(pages=len(vs), kept=sum(v["kept"] for v in vs),
+        per[arm] = dict(pages=len(vs), found=sum(v["found"] for v in vs), values=sum(v["total"] for v in vs), kept=sum(v["kept"] for v in vs),
                         split=sum(v["title_in_paragraph"] and not v["kept"] for v in vs),
                         misread=sum(bool(v["misread"]) for v in vs),
                         lost=[v["page"] for v in vs if not v["kept"]])
@@ -681,14 +687,17 @@ def show_index(cli: CLI, world: dict) -> dict:
     for v in sorted(views, key=lambda v: (v["page"], ARMS.index(v["arm"]))):
         if v["arm"] == ARMS[0]:
             show_view(d, v)
-        else:  # the same bytes under the other name, indexed separately: one line
-            emit("text", f"    same page as {v['name']}:  {'✓' if v['kept'] else '✗'} {v['state']}")
+        else:  # the other two copies of the chart, indexed separately: one line each
+            what = "same file as" if v["arm"] == "named" else "with its title,"
+            emit("text", f"    {what} {v['name']}:  {'✓' if v['kept'] else '✗'} {v['state']}  ·  "
+                         f"{v['found']} of {v['total']} values")
     per = per_arm(views)
     emit("text", "\n  what the index holds, per project:\n" + "\n".join(
-        f"    {d['arms'][a]['short']:<12} the chart item names its rival and year on {per[a]['kept']} of {per[a]['pages']} pages"
-        + (f"  ·  lost on page(s) {', '.join(per[a]['lost'])}" if per[a]["lost"] else "") for a in ARMS))
-    note("search still finds every page by its title; the chart item is what MemoryRouter attaches for it — "
-         "the checker in steps 5-6 copies out what it did attach")
+        f"    {d['arms'][a]['short']:<14} {per[a]['found']} of {per[a]['values']} values read  ·  the chart item names its rival "
+        f"and year on {per[a]['kept']} of {per[a]['pages']} charts"
+        for a in ARMS))
+    note("a chart reaches the model as this chart item plus its file name; under the export names, neither one says "
+         "whose numbers they are. The checker in steps 5-7 copies out what MemoryRouter attached")
     emit("index", "", pages=views, per=per)
     return dict(pages=views, per=per)
 
@@ -702,7 +711,10 @@ def router_call(cli: CLI, args: list[str], echo: bool) -> dict | None:
         res = cli.run("router", *args, echo=echo)
     except CLIError as e:
         if e.has("402", "insufficient", "quota", "balance", "payment required"):
-            cli.router_ok = False  # type: ignore[attr-defined]
+            with LOCK:  # calls run in parallel: say it once
+                first, cli.router_ok = cli.router_ok, False  # type: ignore[attr-defined]
+            if not first:
+                return None
             note("MemoryRouter refused the call for lack of balance on this account:")
             emit("text", "    " + str(e).splitlines()[-1][:300])
             note("model replies below are skipped; the memory steps still run. Top up in the console to see the replies.")
@@ -722,7 +734,7 @@ def count(cli: CLI, prompt: int, reply: int) -> None:
 
 
 def write_body() -> Path:
-    """The request body every answer call uses. Written once, atomically: answer calls run 6 at a time, and a
+    """The request body every answer call uses. Written once, atomically: answer calls run 8 at a time, and a
     file being rewritten under a concurrent reader is read as empty."""
     path = OUT / "body.json"
     text = json.dumps({"model": MODEL, "messages": [{"role": "system", "content": load_data()["system"]}]},
@@ -803,7 +815,9 @@ def read_attached(text: str, tokens: int = 0) -> dict:
         return dict(readable=True, entries=entries, declined=False, raw=raw, tokens=tokens)
     for k, m in enumerate(marks):
         body = block[m.end(): marks[k + 1].start() if k + 1 < len(marks) else len(block)]
-        body = re.sub(r"\n-\s*$", "", body.strip())
+        # Entries start with "- "; one without a file label (a note from the caller's own memory, which MemoryRouter can
+        # attach as well) is not part of this chart.
+        body = re.split(r"\n-(?:\s|$)", body.strip())[0].strip()
         entries.append(entry_of(d, m.group(1), body))
     return dict(readable=True, entries=entries, declined=False, raw=raw, tokens=tokens)
 
@@ -832,9 +846,9 @@ def attached_state(checks: list[dict]) -> str:
     c = next((c for c in checks if c["readable"]), None)
     if c:
         if not c["entries"]:
-            return "nothing attached"
+            return "no chart attached"
         return "attached " + "; ".join(entry_line(m) for m in merged(c["entries"]))
-    return "declined to copy (wrote NONE)" if any(c.get("declined") for c in checks) else "unreadable"
+    return "wrote NONE (the prompt sizes below say whether anything was attached)" if any(c.get("declined") for c in checks) else "unreadable"
 
 
 def worst(answers: list[dict]) -> dict:
@@ -846,20 +860,23 @@ def ask_all(cli: CLI, world: dict, arm: str) -> list[dict]:
     d = load_data()
     boundary = world["boundary"][arm]
     rows = []
-    for n, q in enumerate(d["questions"]):
+    # Every call is submitted up front, 8 at a time; results are shown question by question.
+    pool = ThreadPoolExecutor(8)
+    jobs = [([pool.submit(answer, cli, q, boundary, n == 0 and k == 0) for k in range(RUNS)],
+             [pool.submit(check, cli, q, boundary, n == 0 and k == 0) for k in range(CHECKS)])
+            for n, q in enumerate(d["questions"])]
+    pool.shutdown(wait=False)
+    for q, (answers, checks) in zip(d["questions"], jobs):
+        answers = [f.result() for f in answers]
+        checks = [f.result() for f in checks]
         emit("text", f"\n  {q['id']}  {q['say']}\n      on the pages: {truth_text(d, q)}")
-        first = answer(cli, q, boundary, echo=n == 0)
-        with ThreadPoolExecutor(6) as pool:
-            more = [pool.submit(answer, cli, q, boundary) for _ in range(RUNS - 1)]
-            checks = [pool.submit(check, cli, q, boundary, n == 0 and k == 0) for k in range(CHECKS)]
-            answers = [first] + [f.result() for f in more]
-            checks = [f.result() for f in checks]
         if not cli.router_ok:  # type: ignore[attr-defined]
             return rows
         state = attached_state(checks)
         emit("text", "      checker: " + "\n               ".join(_wrap(state, 96)))
         pick = worst(answers)
-        emit("text", f"      answers {' '.join(MARK[a['verdict']] for a in answers)}   "
+        emit("text", f"      answers {' '.join(MARK[a['verdict']] for a in answers)}   (prompt "
+                     + " · ".join(f"{a['prompt_tokens']:,}" for a in answers) + " tokens)   "
                      + "e.g. “" + " ".join(pick["reply"].split())[:160] + "”"
                      + (f"\n      ↳ {'; '.join(pick['why'])}" if pick["why"] else ""))
         rows.append(dict(q=q["id"], arm=arm, answers=answers, checks=checks))
@@ -904,7 +921,7 @@ def tally_line(t: dict) -> str:
     return (f"{t['right']}/{t['answers']} right · {t['wrong']} wrong · {t['partial']} incomplete · {t['none']} no figure"
             f"  ·  checker: needed pages attached {c['attached']}/{c['need']}, the entry says whose numbers they are "
             f"{c['says']}/{c['attached']} ({c['text_says']} in its text)"
-            + (f" ({c['declined']} declined to copy)" if c["declined"] else ""))
+            + (f" ({c['declined']} wrote NONE)" if c["declined"] else ""))
 
 
 def instead(rows: list[dict]) -> list[str]:
@@ -926,7 +943,7 @@ def instead(rows: list[dict]) -> list[str]:
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 7
+TOTAL = 8
 LOCK = threading.Lock()
 
 
@@ -934,18 +951,18 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     t0 = time.time()
     d = load_data()
     check_numbers(d)
-    banner(2, TOTAL, "Set up — a project for each set of file names, a boundary over each")
+    banner(2, TOTAL, "Set up — a project for each way of storing the charts, a boundary over each")
     world = setup(cli)
 
-    banner(3, TOTAL, "What the sales team keeps — six win-rate charts, stored under two sets of file names")
+    banner(3, TOTAL, "What the sales team keeps — six win-rate charts, stored three ways")
     store(cli, world)
 
-    banner(4, TOTAL, "The pages in the index — does the chart still say whose numbers they are?")
+    banner(4, TOTAL, "The charts in the index — does anything say whose numbers they are?")
     index = show_index(cli, world)
 
     rows: list[dict] = []
     tallies = {}
-    for step, arm in zip((5, 6), ARMS):
+    for step, arm in zip((5, 6, 7), ARMS):
         banner(step, TOTAL, f"Ask through MemoryRouter — {d['arms'][arm]['label']}")
         note(f"`router chat --boundary` ({MODEL}, temperature 0), each question {RUNS}×; "
              f"a checker call ({CHECK_MODEL}) copies out what it was given")
@@ -957,13 +974,13 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
         emit("text", f"\n    {d['arms'][arm]['short']}: {tally_line(tallies[arm])}")
         emit("tally", "", arm=arm, **tallies[arm])
 
-    banner(7, TOTAL, "Scoreboard")
+    banner(8, TOTAL, "Scoreboard")
     for arm in ARMS:
         p = index["per"][arm]
-        line = (f"  {d['arms'][arm]['short']:<12} in the index: the chart item names its rival and year on "
-                f"{p['kept']}/{p['pages']} pages")
+        line = (f"  {d['arms'][arm]['short']:<14} in the index: {p['found']}/{p['values']} values read, the chart item names its "
+                f"rival and year on {p['kept']}/{p['pages']} charts")
         if arm in tallies:
-            line += f"\n  {'':<12} {tally_line(tallies[arm])}"
+            line += f"\n  {'':<14} {tally_line(tallies[arm])}"
         emit("text", line)
     said = instead(rows)
     if said:
@@ -985,7 +1002,7 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
 # --------------------------------------------------------------------------- read-only subcommands
 
 def show_one(cli: CLI, pid: str) -> dict:
-    """One page as the index holds it in both projects, next to the numbers on the page."""
+    """One chart as the index holds it in all three projects, next to the numbers on the page."""
     d = load_data()
     p = page(d, pid)
     world = load_world(cli)
@@ -1031,8 +1048,8 @@ def cleanup(cli: CLI, quiet: bool = False) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", nargs="?", default="run", choices=["run", "page", "cleanup"],
-                    help="run = full demo (default); page <1-6> = one page as the index holds it in both projects, "
-                         "next to the numbers on the page; cleanup = delete everything")
+                    help="run = full demo (default); page <1-6> = one chart as the index holds it in all three projects, "
+                         "next to the numbers on it; cleanup = delete everything")
     ap.add_argument("args", nargs="*", help="for page: 1-6 (Halvard, Brisk, Ostrava × 2025, 2026)")
     ap.add_argument("--reset", action="store_true", help="accepted for symmetry: every run starts over")
     ap.add_argument("--show-json", action="store_true", help="print the raw JSON the CLI returns")
@@ -1051,7 +1068,7 @@ def main() -> None:
     if args.command == "page":
         if not args.args:
             die("usage: python3 demo.py page <1-6>")
-        banner(2, 2, f"Page {args.args[0]} — the same chart in both projects' index")
+        banner(2, 2, f"Page {args.args[0]} — the same chart in each project's index")
         show_one(cli, args.args[0])
         return
     run_pipeline(cli, reset=args.reset)

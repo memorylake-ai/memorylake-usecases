@@ -287,3 +287,5 @@ pre.wrap { white-space: pre-wrap; }
 .pagefig { margin: 0; text-align: center; }
 .pagefig figcaption { color: var(--muted, #666); margin-top: 4px; }
 @media (max-width: 1100px) { .grid3 { grid-template-columns: 1fr; } }
+.grid2.wide { grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); }
+@media (max-width: 900px) { .grid2.wide { grid-template-columns: 1fr; } }
