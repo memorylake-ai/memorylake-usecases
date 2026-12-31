@@ -4,7 +4,7 @@ A runnable version of the MemoryLake use case
 [*Give Biotech Teams AI That Carries Experimental Context Across Every Lab Session*](https://www.memorylake.ai/en/usecase/ai-memory-for-biotech-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Videos** of this version are being recorded; [the first version's](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/assay-chart-memory-v1) show the earlier index.
+**Watch it run:** [CLI, 6:26](https://github.com/memorylake-ai/memorylake-usecases/releases/download/assay-chart-memory-v2/assay-chart-memory-cli-demo.mp4) · [Web, 7:33](https://github.com/memorylake-ai/memorylake-usecases/releases/download/assay-chart-memory-v2/assay-chart-memory-web-demo.mp4) ([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/assay-chart-memory-v2); GitHub serves them as downloads).
 
 **The problem.** After every plate run, an assay team saves the plate reader's IC50 bar chart into its notebook, and
 into MemoryLake, so the lab assistant "has the results". MemoryLake indexes an image by looking at it: a sentence or two
@@ -42,10 +42,11 @@ The second form leaves the pairing to counting positions, and the assistant gets
 
 The plate data says CMP-102 47.0 and CMP-105 31.7. 64.2 is CMP-106's.
 
-Over 2 runs the index kept the 4 labelled charts as name, value, name, value 2 times and apart 2 times. Questions about
-charts kept the first way were answered right 9 of 12 times, with no answer giving a compound another one's number.
-Where a chart was kept apart: 17 of 24, and 6 answers with another compound's or run's number. You cannot choose which
-one you get.
+Over 7 runs the index kept the 14 labelled charts as name, value, name, value 8 times and apart 6 times. Questions about
+charts kept the first way were answered right 53 of 63 times, with no answer giving a compound another one's number.
+Where a chart was kept apart: 48 of 63, and 12 answers with another compound's or run's number. What differs most is the
+kind of miss: in the first form it is a compound left out of a list or a wrong name in one, not a number on the wrong
+compound. You cannot choose which form you get.
 
 **What holds the pairs together**, either of two things:
 
@@ -54,20 +55,20 @@ one you get.
 - **Store the plate reader's CSV export next to the chart.** MemoryRouter attaches the rows:
   `Compound: CMP-102, IC50 (nM): 47.0`.
 
-| over 2 runs (36 answers each) | right | estimate | wrong | incomplete | no figure |
+| over 7 runs (126 answers each) | right | estimate | wrong | incomplete | no figure |
 |---|---|---|---|---|---|
-| **the charts**, as the lab keeps them | **0/36** | 1 | 20 | 0 | 15 |
-| the same charts, **a value on every bar** | **26/36** | 0 | 7 | 3 | 0 |
-| the same charts, **compound and value in one label** | **30/36** | 0 | 0 | 6 | 0 |
-| the charts **+ the CSV export** | **34/36** | 0 | 2 | 0 | 0 |
+| **the charts**, as the lab keeps them | **0/126** | 1 | 64 | 0 | 61 |
+| the same charts, **a value on every bar** | **101/126** | 0 | 13 | 12 | 0 |
+| the same charts, **compound and value in one label** | **111/126** | 0 | 1 | 14 | 0 |
+| the charts **+ the CSV export** | **122/126** | 0 | 4 | 0 | 0 |
 
 *Wrong* = a number on the wrong compound or run, a number that is nowhere, or the wrong compound named. *Estimate* =
 complete, but a figure is only close (within 10%).
 
-In the last two rows no answer gave a compound another one's number. What they still miss: one label per bar, Q4 (6
-incomplete); the CSV, Q5 (2 wrong). The asked figures were in what MemoryRouter attached in 24 of 24 readable checker
-calls there, so those are the model's slips: it leaves out a compound that is under 40 nM, or ranks the wrong one third,
-with the values in front of it.
+In the last two rows no answer gave a compound another one's number. What they still miss: one label per bar, Q4 (14
+incomplete), Q5 (1 wrong); the CSV, Q5 (4 wrong). The asked figures were in what MemoryRouter attached in 84 of 84
+readable checker calls there, so those are the model's slips: it leaves out a compound that is under 40 nM, or ranks the
+wrong one third, with the values in front of it.
 
 > **Changed on 2026-12-31.** The first version of this demo (October 2026) measured an index that kept only 2 of the 8
 > values printed on the bars, and concluded that labelling the chart does not help (0 of 144 right). The index now reads
@@ -94,7 +95,7 @@ with the values in front of it.
 git clone https://github.com/memorylake-ai/memorylake-usecases.git
 cd memorylake-usecases/assay-chart-memory
 export MEMORYLAKE_API_KEY=sk-...
-python3 demo.py                      # the whole story, about 4 minutes
+python3 demo.py                      # the whole story, 4–5 minutes
 python3 demo.py chart 2026-09-12     # one plate run's charts as the index holds them, next to the plate data
 python3 demo.py cleanup              # delete everything the demo created
 ```
@@ -282,23 +283,24 @@ searches only, no model call.
 
 ## Measured
 
-2 runs, 18 answers per boundary per run, 12 checker calls per boundary. All answers were graded with the final grading
+7 runs, 18 answers per boundary per run, 42 checker calls per boundary. All answers were graded with the final grading
 rules, including those of the first runs. ✓ right · ≈ estimate · ✗ wrong · ◐ incomplete · · no figure.
 
-- **Plain charts in the index** (4 imports): no IC50 in 4 of them; all six axis labels in 4.
-- **Wrong answers from the plain charts**: 20. 9 of them gave a compound an axis label as its IC50; 15 named a wrong
+- **Plain charts in the index** (14 imports): no IC50 in 11 of them; all six axis labels in 14. In the rest, the
+  description judged the tallest or shortest bar by eye and happened to be exact (210 nM).
+- **Wrong answers from the plain charts**: 64. 35 of them gave a compound an axis label as its IC50; 56 named a wrong
   compound (one that is not under 40 nM or not in the top three, or the weaker of two as the more potent). An answer can
   do both.
-- **Value on every bar** (4 imports): 32 of 32 values in the index. Wrong answers: 7, of which 6 gave another compound's
-  or run's IC50.
-- **Compound and value in one label** (4 imports): 32 of 32 values, every one in one entry with its compound.
-- **Per question, charts**: Q1 6 ·; Q2 1 ≈ 5 ·; Q3 6 ✗; Q4 3 ✗ 3 ·; Q5 6 ✗; Q6 5 ✗ 1 ·.
-- **Per question, labelled**: Q1 6 ✓; Q2 6 ✓; Q3 1 ✓ 5 ✗; Q4 3 ✓ 3 ◐; Q5 5 ✓ 1 ✗; Q6 5 ✓ 1 ✗.
-- **Per question, name + value**: Q1 6 ✓; Q2 6 ✓; Q3 6 ✓; Q4 6 ◐; Q5 6 ✓; Q6 6 ✓.
-- **Per question, chart + CSV**: Q1 6 ✓; Q2 6 ✓; Q3 6 ✓; Q4 6 ✓; Q5 4 ✓ 2 ✗; Q6 6 ✓.
-- **The checker**: the asked figures were in what MemoryRouter attached in 0 of 12 (charts), 12 of 12 (labelled), 12 of
-  12 (name + value), 12 of 12 (chart + CSV) readable calls.
-- Each run: 96 MemoryRouter calls, 47,037–47,168 prompt + 14,707–14,916 reply tokens, 4:15 to 4:23 (min:s).
+- **Value on every bar** (14 imports): 112 of 112 values in the index. Wrong answers: 13, of which 12 gave another
+  compound's or run's IC50.
+- **Compound and value in one label** (14 imports): 112 of 112 values, every one in one entry with its compound.
+- **Per question, charts**: Q1 21 ·; Q2 1 ≈ 20 ·; Q3 21 ✗; Q4 14 ✗ 7 ·; Q5 21 ✗; Q6 8 ✗ 13 ·.
+- **Per question, labelled**: Q1 21 ✓; Q2 21 ✓; Q3 11 ✓ 10 ✗; Q4 9 ✓ 12 ◐; Q5 20 ✓ 1 ✗; Q6 19 ✓ 2 ✗.
+- **Per question, name + value**: Q1 21 ✓; Q2 21 ✓; Q3 21 ✓; Q4 7 ✓ 14 ◐; Q5 20 ✓ 1 ✗; Q6 21 ✓.
+- **Per question, chart + CSV**: Q1 21 ✓; Q2 21 ✓; Q3 21 ✓; Q4 21 ✓; Q5 17 ✓ 4 ✗; Q6 21 ✓.
+- **The checker**: the asked figures were in what MemoryRouter attached in 0 of 42 (charts), 42 of 42 (labelled), 42 of
+  42 (name + value), 42 of 42 (chart + CSV) readable calls.
+- Each run: 96 MemoryRouter calls, 46,570–47,493 prompt + 13,904–15,229 reply tokens, 4:15 to 5:05 (min:s).
 
 ## Use it in your own app
 
