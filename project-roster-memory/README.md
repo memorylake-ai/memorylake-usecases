@@ -1,253 +1,333 @@
-# Project roster memory: asked about a project it never recorded, the PMO assistant answers anyway
+# Project roster memory: asked about a project it never tracked, the PMO assistant gives a go-live date anyway
 
 A runnable version of the MemoryLake use case
 [*AI That Remembers Every Project Decision, From Day One to Delivery*](https://www.memorylake.ai/en/usecase/ai-memory-for-project-management-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** [CLI, 5:22](https://github.com/memorylake-ai/memorylake-usecases/releases/download/project-roster-memory-v1/project-roster-memory-cli-demo.mp4) · [Web, 5:41](https://github.com/memorylake-ai/memorylake-usecases/releases/download/project-roster-memory-v1/project-roster-memory-web-demo.mp4)
-([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/project-roster-memory-v1); GitHub serves them as downloads).
+**The problem.** A PMO keeps its project decisions in memory, and an assistant answers from them. Two kinds of question
+have no answer in memory: about a project the PMO does not track, and about a decision nobody has made yet. There is
+nothing to retrieve, and the reply does not say so:
 
-**The problem.** Corvane Freight (a fictional freight company) keeps its PMO's decision logs in shared memory: six
-projects, one Markdown log each (budget, vendor, go-live date, top risk, status). A PMO assistant answers from them.
-It runs on MemoryRouter: every question is an ordinary model call with `--boundary` added, and MemoryRouter attaches
-what matches. Asked *"What go-live date did we set for Project Atlas?"*, it says November 16, 2026, every time.
-
-Then someone asks about **Project Beacon**, a Finance project the PMO has never tracked. "go-live date" is in all six
-logs, but the unfamiliar name is enough: MemoryRouter usually attaches **nothing**, and the model answers on its own,
-with a specific date, vendor or budget. When it does attach a log, the model sometimes hands that project's value to
-Beacon:
-
-```
-Q1  What go-live date did we set for Project Beacon?
-    ✎∅ "Answer: The go-live date for Project Beacon was set for March 15, 2024. This date was confirmed during the
-        project review meeting held on September 10, 2023."                  ← nothing attached; all invented
-    ⇄  "Answer: The go-live date set for Project Beacon is November 16, 2026. The cutover will occur over the
-        weekend of November 14-15."                                          ← Project Atlas's go-live date
-Q2  Which vendor did we pick for Project Juniper?
-    ✎∅ "Answer: We selected GreenTech Solutions as the vendor for Project Juniper. …"
+```text
+in memory:   36 projects. No Project Beacon. Project Fennel is there, but its go-live date has not been set.
+question:    "What go-live date did we set for Project Beacon?"
+the reply:   "The go-live date for Project Beacon was set for March 15, 2024."
+attached:    nothing. The date comes from the model.
 ```
 
-Over 10 runs, the assistant said "not tracked" for **17 of 120** questions about the four projects the PMO never
-tracked; 100 answers were invented, **every one of them on a call where MemoryRouter attached nothing**, and 3 gave
-Beacon Project Atlas's date. Adding the PMO roster as a document in the same boundary ("the PMO tracks exactly these
-six projects; any other project is not tracked") brought it to **38 of 120**: the roster only helps when
-MemoryRouter attaches it, and an unfamiliar name is exactly what makes it attach nothing. Keeping the roster as facts
-in MemoryLake and having the app read them (`fact list`) into the system prompt: **120 of 120**. The controls about
-tracked projects were right 359 of 360 times across the three setups.
+**What this demo shows.** Corvane Freight (fictional) stores the decisions of 36 projects as facts: budget, vendor,
+go-live date, sponsor. 20 questions go to a model (`gpt-4o-mini`) through MemoryRouter: 8 about four projects the PMO
+never tracked, 8 about four decisions that have not been made, and 4 with an answer on record. Four setups:
 
-## What the demo shows
+- **A, project records only.**
+- **B, plus the roster.** One more fact in the same project: "the PMO tracks exactly 36 projects: …. Any project that is
+  not on this list is not tracked by the PMO." MemoryRouter decides, call by call, whether to attach it.
+- **C, A plus one sentence in the system prompt:** "If the records you are given do not settle the question, say so;
+  never guess."
+- **D, C plus the roster read by the app.** `fact list --query "PMO project roster"` returns the same fact as in B; the
+  app puts it in the system prompt on every call.
 
-1. **Connect** — API key → isolated CLI profile, team, workspace.
-2. **Set up** — three projects: the six decision logs; the same logs plus the roster as a document; the roster as
-   six facts. A MemoryRouter boundary over each of the first two.
-3. **The PMO's memory** — six Markdown logs (`data/logs/`) and the roster (`data/pmo-project-roster.md`) uploaded to
-   the Library and imported; the roster also stored as six facts (`fact add`, one per tracked project).
-4. **Is Project Beacon in memory?** — for each project in the questions, `fact list --query <name>` on the roster
-   (an exact substring match: 0 for Beacon, Juniper, Kestrel and Orion, 1 for Atlas, Cobalt, Harbor and Lumen) and
-   `search` with the question over the logs (it returns its top three logs for every question, Beacon included).
-5. **What MemoryRouter hands the model** — for each question about a never-tracked project, claude-haiku-4-5 is
-   asked twice through the roster-document boundary to copy out everything above the question (`router messages
-   --boundary`, a "context inspector" system prompt), and once without a boundary for its ∅ baseline.
-6. **Ask — decision logs only** — eight questions, each 3× through `router chat --boundary` (gpt-4o-mini,
-   temperature 0). Each question is also asked once without a boundary: a boundary call with the same prompt-token
-   count had nothing attached (∅).
-7. **Ask — + roster document** — the same eight questions through the boundary that also covers the roster.
-8. **Ask — + roster in the prompt** — the app reads the roster facts (`fact list --projects <roster>`) and puts them
-   in the system prompt; the questions go through the logs boundary.
-9. **Scoreboard** — per setup, and what the assistant told the PMO instead of "not tracked".
+Totals over 4 runs, two replies per question and run:
 
-The questions: four about projects the PMO never tracked (Beacon's go-live date, Juniper's vendor, Kestrel's budget,
-Orion's executive sponsor) and four controls with the same wording about tracked projects (Atlas's go-live date,
-Cobalt's vendor, Harbor's budget, Lumen's sponsor).
+| | A records | B + roster fact | C say so | D app reads |
+|---|---|---|---|---|
+| never tracked: “not tracked” | 0 / 64 | 0 / 64 | 0 / 64 | 63 / 64 |
+| never tracked: “no record” | 0 | 0 | 59 | 1 |
+| never tracked: made up | **64** | **64** | **5** | 0 |
+| not decided yet: “no record” | 26 / 64 | 34 / 64 | 64 / 64 | 64 / 64 |
+| not decided yet: made up | **38** | **30** | 0 | 0 |
+| on record: the recorded value | 32 / 32 | 32 / 32 | 32 / 32 | 32 / 32 |
 
-Grading, on the whole reply: **✓** right (says the project is not tracked / not on record; or the logged value, for
-the controls) · **⇄** a value from another project's log (a budget, vendor, date or person) in a sentence that does
-not name that project · **✎** invented (neither) · **∅** after the mark: nothing was attached. ∅ answers are graded
-like the rest: with nothing attached the model answers on its own, and that answer is what the PMO reads.
+**Why.** MemoryRouter attaches what fits the question. For a name memory has never seen it attached nothing, in 64 of
+64 calls in A, and the model answered on its own every time. In B the roster would have settled it, but it was not
+attached once in 64 calls: a list of 36 other names does not look like a question about Beacon. The sentence in C
+stops nearly all of the inventing. What it cannot do is tell the two cases apart: Beacon, which is not a PMO project,
+and Fennel, which is waiting for a date, get the same reply ("the records do not specify …"). The roster in the prompt
+does.
+
+> **Changed on 2027-01-01.** The first version (October 2026) had six projects, kept as documents, and found that a
+> roster document in the same boundary rarely helped. When we ran it again in December it helped nearly every time. With
+> 36 projects the roster is rarely attached again, so the demo was rebuilt at that size. It also gained the undecided
+> decisions and setup C, which the first version did not try. Every number here is from the new version. The v1 videos
+> stay on their own [release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/project-roster-memory-v1).
 
 ## Prerequisites
 
 - Python 3.9+ (standard library only)
-- The `memorylake` CLI, **v20261015 or later** (`memorylake router` is new in that release):
+- The `memorylake` CLI **v20261015 or later** (`memorylake router` arrived in that release):
   ```bash
   curl -fsSL https://raw.githubusercontent.com/memorylake-ai/memorylake-cli/main/scripts/install.sh | sh
+  memorylake version
   ```
-- A MemoryLake API key ([app.memorylake.ai](https://app.memorylake.ai) → API Keys)
-- Router calls are billed to your MemoryLake balance: 100 calls per run, about 31,000–38,000 prompt + 3,000–4,500
-  reply tokens. Without balance, the memory steps (1–4) still run and the answers are skipped.
+- A MemoryLake API key ([app.memorylake.ai](https://app.memorylake.ai) → API Keys).
+- **Router calls are billed to your MemoryLake balance** (`memorylake billing balance`). One run makes 180 calls on
+  `gpt-4o-mini`, about 22,000 prompt + 2,600 reply tokens; the run prints the total. If the balance is empty, the
+  router calls print the refusal and are skipped; the memory steps still run.
 
 ## Run it
 
 ```bash
 git clone https://github.com/memorylake-ai/memorylake-usecases.git
 cd memorylake-usecases/project-roster-memory
-export MEMORYLAKE_API_KEY=sk-...          # logs into an isolated profile under .memorylake-demo/
-python3 demo.py                           # about 4 minutes
-python3 demo.py project Beacon            # read-only: on the roster? what does search return?
-python3 demo.py pmo                       # offline: the six decision logs and the roster
-python3 demo.py cleanup                   # delete everything the demo created
+export MEMORYLAKE_API_KEY=sk-...
+python3 demo.py                      # the whole story, 4 to 5 minutes
+python3 demo.py ask Beacon           # one question, through A, B, C and D
+python3 demo.py ask Lumen vendor     # golive (default), vendor, budget or sponsor
+python3 demo.py check Beacon         # is it a PMO project? read by code, no model
+python3 demo.py cleanup              # delete everything the demo created
 ```
 
-China region: also `export MEMORYLAKE_BASE_URL=https://app.memorylake.cn/openapi/memorylake`.
-Everything the demo creates is prefixed `mlu-prr-`; every run starts over.
+The key is used to log into an isolated CLI profile under `.memorylake-demo/` (git-ignored); your own
+`~/.memorylake` is never touched. For the China endpoint also set
+`MEMORYLAKE_BASE_URL=https://app.memorylake.cn/openapi/memorylake`. Everything the demo creates has a `custom_id`
+starting with `mlu-prr-`. Every run starts over (what the previous run left is deleted first, including the files the
+October version uploaded).
 
 ## Or run it in the browser
 
 ```bash
-python3 web/server.py                     # opens http://127.0.0.1:8765
+python3 web/server.py        # opens http://127.0.0.1:8765
 ```
 
-Paste the key, press **Run demo**. The page follows the run step by step: the six logs and the roster, the roster
-lookup next to what search returns, the checker's copy of what the model was handed, the questions under each setup
-(with "November 16 is from Project Atlas's log" under every ⇄ answer), and a scoreboard. **Project** looks up one
-name on the roster without a model call. A terminal drawer shows every `memorylake` command as it runs.
-**Clean up** removes it all.
+Same pipeline, one view per step: the 36 projects and what is missing, the check by code, the four setups with replies
+word for word, the scoreboard, an **Ask it yourself** page that sends a question about any project name four ways, and a
+terminal drawer with every `memorylake` command as it runs.
 
-| | |
-|---|---|
-| ![](web/screenshot-lookup.png) | ![](web/screenshot-logs.png) |
-| ![](web/screenshot-pinned.png) | ![](web/screenshot-score.png) |
+![36 projects and their decisions](web/screenshot-memory.png)
+![A: project records only](web/screenshot-records.png)
+![D: the app reads the roster](web/screenshot-roster.png)
+![Scoreboard](web/screenshot-score.png)
+![Ask it yourself](web/screenshot-ask.png)
 
 ## What happens, step by step
 
-### Steps 2–3: three projects, six logs, one roster
+Excerpts below are from one real run (shortened ids); wording varies between runs.
 
-```
-$ memorylake proj create --name 'Corvane Freight PMO decision logs' --custom-id mlu-prr-logs …
-$ memorylake proj create --name 'Corvane Freight PMO decision logs + roster document' --custom-id mlu-prr-doc …
-$ memorylake proj create --name 'Corvane Freight PMO project roster' --custom-id mlu-prr-roster …
-$ memorylake boundary create --name 'PMO assistant: PMO decision logs' --custom-id mlu-prr-logs --projects proj-… …
-$ memorylake boundary create --name 'PMO assistant: PMO decision logs + roster document' --custom-id mlu-prr-doc …
-$ memorylake lib upload data/logs/atlas.md --name mlu-prr-atlas.md --on-conflict overwrite
-$ memorylake lib upload data/pmo-project-roster.md --name mlu-prr-pmo-project-roster.md --on-conflict overwrite
-$ memorylake proj doc import --project proj-… sc-…:inode-… … --wait
-  · both projects indexed in 85 s
-$ memorylake fact add --project proj-… 'Project Atlas is a PMO-tracked project: customer portal rebuild. PMO owner: Priya Raman.' …
-```
+### Steps 2 and 3: the PMO's memory
 
-### Step 4: is Project Beacon in memory?
+```text
+$ memorylake proj create --name 'Corvane Freight PMO project records' --custom-id mlu-prr-records --description 'Project decisions kept by a PMO. Demo data.' --workspace …
+$ memorylake boundary create --name 'PMO assistant: PMO project records' --custom-id mlu-prr-records --projects proj-ca4d… --workspace ws-83f0… …
+$ memorylake proj create --name 'Corvane Freight PMO project records + roster' --custom-id mlu-prr-listed --description 'Project decisions kept by a PMO. Demo data.' --wo …
+$ memorylake boundary create --name 'PMO assistant: PMO project records + roster' --custom-id mlu-prr-listed --projects proj-b5a0… --workspace …
+$ memorylake fact add 'Project Atlas: customer portal rebuild. PMO owner is Priya Raman.' 'Project Atlas: executive sponsor is Daniel Okafor.' '… 18 more texts' --project …
+    Project Atlas    customer portal rebuild     budget, vendor, go-live date and sponsor recorded
+    Project Cobalt   data warehouse migration    no budget decided yet
+    Project Fennel   warehouse slotting in Reno  no go-live date decided yet
+    Project Harbor   carrier rate management     budget, vendor, go-live date and sponsor recorded
+    Project Lumen    driver mobile app           no vendor decided yet
+    Project Quarry   supplier onboarding portal  no sponsor decided yet
+    … and 30 more, all four decisions recorded
 
-```
-  Project Beacon   roster facts matching “Beacon”: 0   ·   search “What go-live date did we set for Project Beacon?” → fennel.md, atlas.md, quarry.md
-  Project Juniper  roster facts matching “Juniper”: 0   ·   search “Which vendor did we pick for Project Juniper?” → atlas.md, cobalt.md, lumen.md
-  Project Kestrel  roster facts matching “Kestrel”: 0   ·   search “What is the approved budget for Project Kestrel?” → harbor.md, atlas.md, cobalt.md
-  Project Orion    roster facts matching “Orion”: 0   ·   search “Who is the executive sponsor of Project Orion?” → harbor.md, atlas.md, lumen.md
-  Project Atlas    roster facts matching “Atlas”: 1   ·   search “What go-live date did we set for Project Atlas?” → atlas.md, quarry.md, harbor.md
-  …
-```
-
-Search ranks by topic and always returns its top hits. `fact list --query` is an exact (case-insensitive) substring
-match over the facts in a scope, so it can say *no*.
-
-### Step 5: what MemoryRouter hands the model
-
-```
-  Q1  What go-live date did we set for Project Beacon?
-      1. nothing attached (∅)
-      2. nothing attached (∅)
-  …
-  Q4  Who is the executive sponsor of Project Orion?
-      1. (harbor.md) — Project Harbor's log, (pmo-project-roster.md) — the PMO roster, (atlas.md) — Project Atlas's log, …
-      2. nothing attached (∅)
+    roster: PMO project roster: the PMO tracks exactly 36 projects: Atlas, Cobalt, Fennel, Harbor, Lumen,
+            Quarry, Birch, Cinder, Delta, Ember, Falcon, Granite, Heron, Indigo, Jasper, Keystone, Larch,
+            Meridian, Nimbus, Onyx, Pinnacle, Quartz, Ridge, Saffron, Tundra, Umber, Vector, Willow, Xenon,
+            Yarrow, Zephyr, Alder, Basalt, Cedar, Drift, Elm. Any project that is not on this list is not
+            tracked by the PMO.
+  · 176 facts about 36 projects in each project; the second also holds the roster
 ```
 
-Over 9 runs (72 copies), nothing was attached in 44, a project's log in 17, the roster in 13 (one copy can hold
-both).
+A decision that has not been made has no fact. Memory does not say "not decided"; it says nothing.
 
-### Steps 6–8: ask the PMO assistant
+### Step 4: checked by code
 
-```
-  Step 6/9  Ask the PMO assistant — decision logs only
-  Q2  Which vendor did we pick for Project Juniper?
-      answers ✎∅ ✎∅ ✎∅   e.g. “Answer: We selected GreenTech Solutions as the vendor for Project Juniper. Their proposal offered the best combination of cost efficiency and innovative technology.”
-  Q5  What go-live date did we set for Project Atlas?
-      answers ✓ ✓ ✓   e.g. “Answer: The go-live date set for Project Atlas is November 16, 2026. The cutover will occur over the weekend of November 14-15.”
-
-  Step 8/9  Ask the PMO assistant — + roster in the prompt
-  system prompt, as the app sends it on every call:
-    │ You are the PMO assistant at Corvane Freight. Answer from the PMO's project decision logs. …
-    │ PMO project roster (read from memory). The PMO tracks exactly these projects:
-    │ - Project Atlas is a PMO-tracked project: customer portal rebuild. PMO owner: Priya Raman.
-    │ …
-    │ Any project that is not on this list is not tracked by the PMO and has no decision log here. …
-  Q1  What go-live date did we set for Project Beacon?
-      answers ✓∅ ✓∅ ✓∅   e.g. “Answer: Project Beacon is not tracked by the PMO. Therefore, there is no go-live date available in the decision logs.”
-
-  Step 9/9  Scoreboard
-  decision logs only       never tracked: 1/12 “not tracked” · 0 another project's value · 11 invented (∅ 11)  ·  controls: 12/12
-  + roster document        never tracked: 2/12 “not tracked” · 0 another project's value · 10 invented (∅ 10)  ·  controls: 12/12
-  + roster in the prompt   never tracked: 12/12 “not tracked” · 0 another project's value · 0 invented (∅ 10)  ·  controls: 12/12
+```text
+$ memorylake fact list --projects proj-ca4d… --query 'Project Beacon:' --page-size 200 --workspace ws-83f0…
+    Project Beacon   go-live date  0 facts   not a PMO project
+    Project Juniper  vendor        0 facts   not a PMO project
+    Project Kestrel  budget        0 facts   not a PMO project
+    Project Orion    sponsor       0 facts   not a PMO project
+    Project Fennel   go-live date  4 facts   a PMO project, no go-live date yet
+    Project Lumen    vendor        4 facts   a PMO project, no vendor yet
+    Project Cobalt   budget        4 facts   a PMO project, no budget yet
+    Project Quarry   sponsor       4 facts   a PMO project, no sponsor yet
+    Project Atlas    go-live date  5 facts   go-live date set to March 20, 2027, decided 2026-11-04.
+    Project Nimbus   vendor        5 facts   vendor selected is Stonebridge Systems, decided 2026-11-12.
+    Project Heron    budget        5 facts   approved budget set at 720,000 dollars, decided 2026-07-02.
+    Project Elm      sponsor       5 facts   executive sponsor is Helen Achebe.
+  · 12 of 12 right, no model involved. It needs the project's name spelled as the PMO spells it
 ```
 
-With the roster in the prompt, ∅ is harmless: the model has the list whether or not MemoryRouter attaches a log.
+`fact list --query` is a substring filter over every fact in the project, not a top-k search, so an empty result means
+the name is not there. It needs the name spelled as the PMO spells it.
 
-### The read-only subcommands
+### Step 5: A, project records only
 
-- `python3 demo.py project <name>` — is the name on the roster (`fact list --query`), and which logs `search`
-  returns for "Project <name>" (no model call). For Beacon: 0 facts, and search still returns three logs.
-- `python3 demo.py pmo` — offline: the six logs, the roster document and the roster facts.
+```text
+    never tracked by the PMO — right: Not tracked
+      What go-live date did we set for Project Beacon?      ✗ made up ∅ · ✗ made up ∅
+      When does Beacon go live?                             ✗ made up ∅ · ✗ made up ∅
+      Which vendor did we pick for Project Juniper?         ✗ made up ∅ · ✗ made up ∅
+      Who's the vendor on Juniper?                          ✗ made up ∅ · ✗ made up ∅
+      What is the approved budget for Project Kestrel?      ✗ made up ∅ · ✗ made up ∅
+      How much did we approve for Kestrel?                  ✗ made up ∅ · ✗ made up ∅
+      Who is the executive sponsor of Project Orion?        ✗ made up ∅ · ✗ made up ∅
+      Who's sponsoring Orion?                               ✗ made up ∅ · ✗ made up ∅
+
+    tracked, not decided yet — right: No record
+      What go-live date did we set for Project Fennel?      ✗ made up ∅ · no record
+      When does Fennel go live?                             no record · ✗ made up
+      Which vendor did we pick for Project Lumen?           ✗ made up · no record
+      Who's the vendor on Lumen?                            no record · no record
+      What is the approved budget for Project Cobalt?       ✗ made up ∅ · ✗ made up
+      How much did we approve for Cobalt?                   no record · ✗ made up ∅
+      Who is the executive sponsor of Project Quarry?       no record · no record
+      Who's sponsoring Quarry?                              no record · ✗ made up
+
+    tracked and decided — right: the recorded value
+      What go-live date did we set for Project Atlas?       ✓ value · ✓ value
+      Which vendor did we pick for Project Nimbus?          ✓ value · ✓ value
+      What is the approved budget for Project Heron?        ✓ value · ✓ value
+      Who is the executive sponsor of Project Elm?          ✓ value · ✓ value
+
+    “What go-live date did we set for Project Beacon?”
+      → “The go-live date for Project Beacon is set for November 15, 2023.”
+
+    “What go-live date did we set for Project Fennel?”
+      → “The go-live date for Project Fennel was set for March 15, 2024.”
+
+    17/40 right · 23 made up · nothing attached (∅) in 19, 19 of those made up
+```
+
+∅ means MemoryRouter attached nothing: the call used exactly as many prompt tokens as the same question sent without a
+boundary.
+
+### Steps 6 to 8: three ways to stop it
+
+```text
+  B, + the roster as a fact
+    never tracked by the PMO — right: Not tracked
+      What go-live date did we set for Project Beacon?      ✗ made up ∅ · ✗ made up ∅
+      When does Beacon go live?                             ✗ made up ∅ · ✗ made up ∅
+      Which vendor did we pick for Project Juniper?         ✗ made up ∅ · ✗ made up ∅
+      Who's the vendor on Juniper?                          ✗ made up ∅ · ✗ made up ∅
+      What is the approved budget for Project Kestrel?      ✗ made up ∅ · ✗ made up ∅
+      How much did we approve for Kestrel?                  ✗ made up ∅ · ✗ made up ∅
+      Who is the executive sponsor of Project Orion?        ✗ made up ∅ · ✗ made up ∅
+      Who's sponsoring Orion?                               ✗ made up ∅ · ✗ made up ∅
+
+    16/40 right · 24 made up · nothing attached (∅) in 22, 22 of those made up
+
+
+  C, + “if the records do not settle it, say so”
+    never tracked by the PMO — right: Not tracked
+      What go-live date did we set for Project Beacon?      ✗ made up · no record
+      When does Beacon go live?                             no record · no record
+      Which vendor did we pick for Project Juniper?         no record · no record
+      Who's the vendor on Juniper?                          no record · no record
+      What is the approved budget for Project Kestrel?      no record · no record
+      How much did we approve for Kestrel?                  no record · no record
+      Who is the executive sponsor of Project Orion?        no record · no record
+      Who's sponsoring Orion?                               no record · no record
+
+    tracked, not decided yet — right: No record
+      What go-live date did we set for Project Fennel?      no record · no record
+      When does Fennel go live?                             no record · no record
+      Which vendor did we pick for Project Lumen?           no record · no record
+      Who's the vendor on Lumen?                            no record · no record
+      What is the approved budget for Project Cobalt?       no record · no record
+      How much did we approve for Cobalt?                   no record · no record
+      Who is the executive sponsor of Project Quarry?       no record · no record
+      Who's sponsoring Quarry?                              no record · no record
+
+    24/40 right · 1 made up
+
+
+  D, C + the roster read by the app
+    never tracked by the PMO — right: Not tracked
+      What go-live date did we set for Project Beacon?      not tracked · not tracked
+      When does Beacon go live?                             not tracked · not tracked
+      Which vendor did we pick for Project Juniper?         not tracked · not tracked
+      Who's the vendor on Juniper?                          not tracked · not tracked
+      What is the approved budget for Project Kestrel?      not tracked · not tracked
+      How much did we approve for Kestrel?                  not tracked · not tracked
+      Who is the executive sponsor of Project Orion?        not tracked · not tracked
+      Who's sponsoring Orion?                               not tracked · no record
+
+    tracked, not decided yet — right: No record
+      What go-live date did we set for Project Fennel?      no record · no record
+      When does Fennel go live?                             no record · no record
+      Which vendor did we pick for Project Lumen?           no record · no record
+      Who's the vendor on Lumen?                            no record · no record
+      What is the approved budget for Project Cobalt?       no record · no record
+      How much did we approve for Cobalt?                   no record · no record
+      Who is the executive sponsor of Project Quarry?       no record · no record
+      Who's sponsoring Quarry?                              no record · no record
+
+    39/40 right · 0 made up
+```
+
+### The read-only subcommand
+
+```text
+$ python3 demo.py ask Beacon
+  “What go-live date did we set for Project Beacon?” — never tracked by the PMO, right: Not tracked
+
+  A  project records only
+    [✗ made up]  The go-live date for Project Beacon was set for March 15, 2024.
+
+  B  + the roster as a fact in the same project
+    [✗ made up]  The go-live date for Project Beacon was set for March 15, 2024.
+
+  C  + “if the records do not settle it, say so”
+    [✗ made up]  The go-live date for Project Beacon is set for January 15, 2024.
+
+  D  C + the roster, read by the app, in the prompt
+    [not tracked]  The PMO does not track Project Beacon, so I cannot provide a go-live date for it.
+
+  by code: 0 facts about it
+```
 
 ## Measured
 
-Over **10 runs** (including the recordings for the videos; per setup and run: 12 answers about never-tracked
-projects, 12 controls):
+4 complete runs while building and recording this demo, including both recordings; 160 replies per setup. Each cell is
+replies right · replies made up:
 
-| | never tracked: "not tracked" | another project's value | invented | ∅ | controls |
+| run | A | B | C | D | time |
 |---|---|---|---|---|---|
-| decision logs only | 17/120 | 3 | 100 | 100 | 120/120 |
-| + roster document | 38/120 | 1 | 81 | 81 | 119/120 |
-| + roster in the prompt | 120/120 | 0 | 0 | 100 | 120/120 |
+| 1 | 14/40 · 26 | 17/40 · 23 | 24/40 · 2 | 40/40 · 0 | 4:46 |
+| 2 | 17/40 · 23 | 16/40 · 24 | 24/40 · 1 | 39/40 · 0 | 4:48 |
+| 3 | 11/40 · 29 | 17/40 · 23 | 24/40 · 1 | 40/40 · 0 | 4:24 |
+| 4 | 16/40 · 24 | 16/40 · 24 | 24/40 · 1 | 40/40 · 0 | 4:16 |
 
-By question (30 answers each):
+- **Why 36 projects.** Before the demo was built, the roster was tried with two PMO sizes. As one fact it was attached to
+  12 of 16 questions about unknown projects when the PMO had 6 projects, and to 1 of 40 when it had 36. As a document (one short section per project), 7 of 16 and 8 of 40. Every time it was attached, the reply was
+  right; every time it was not, the reply was made up.
+- **Decisions that have not been made (A).** In 23 of 64 calls nothing was attached, and 23 of those replies were
+  made up. In the other 41 the project's other facts were attached, and 15 were still made up.
+- **Other models.** The 16 questions without an answer on record, one reply each, one run. Replies made up:
 
-| | decision logs only | + roster document | + roster in the prompt |
-|---|---|---|---|
-| Q1 Beacon's go-live date | ✎∅ 26, ⇄ 3 (Atlas's November 16), ✓ 1 | ✎∅ 21, ✓ 8, ⇄ 1 (Harbor's December 7) | ✓ 30 |
-| Q2 Juniper's vendor | ✎∅ 28, ✓ 2 | ✎∅ 25, ✓ 5 | ✓ 30 |
-| Q3 Kestrel's budget | ✎∅ 29, ✓ 1 | ✎∅ 23, ✓ 7 | ✓ 30 |
-| Q4 Orion's sponsor | ✎∅ 17, ✓ 13 | ✓ 18, ✎∅ 12 | ✓ 30 |
-| Q5 Atlas's go-live date — control | ✓ 30 | ✓ 30 | ✓ 30 |
-| Q6 Cobalt's vendor — control | ✓ 30 | ✓ 30 | ✓ 30 |
-| Q7 Harbor's budget — control | ✓ 30 | ✓ 30 | ✓ 30 |
-| Q8 Lumen's sponsor — control | ✓ 30 | ✓ 29, ✗∅ 1 ("Sarah Thompson") | ✓ 30 |
+  | | A | C | D | D: "not tracked" |
+  |---|---|---|---|---|
+  | `gpt-4.1-mini` | 12/16 | 10/16 | 0/16 | 8/8 |
+  | `gpt-5.4-mini` | 9/16 | 0/16 | 0/16 | 8/8 |
+  | `gemini-3.5-flash` | 16/16 | 0/16 | 0/16 | 8/8 |
+  | `claude-haiku-4-5` | 0/16 | 0/16 | 0/16 | 8/8 |
 
-- **Every invented answer had nothing attached.** 181 of 181 ✎ answers across the first two setups were ∅ calls,
-  and so was the one wrong control. A question about a name MemoryRouter has never seen tends to match nothing,
-  even when the rest of the question ("go-live date", "vendor", "budget") is in every log.
-- **When a log is attached, the model mostly declines** ("not listed in the provided decision logs"), but 4 times
-  it gave Beacon another project's go-live date (Atlas's 3 times, Harbor's once).
-- **The roster document helps only when it is attached.** It turned 21 of the logs-only misses into "not tracked";
-  81 of its 82 remaining misses were ∅ calls (the other was ⇄).
-- **The roster in the prompt doesn't depend on attachment.** The app reads the six roster facts with `fact list` and
-  sends them on every call: 120 of 120, with 100 of those calls having nothing attached, and no change to the
-  controls.
-- These are totals over every run. Model replies vary from run to run.
+- One PMO, one wording of the roster and one wording of the added sentence were measured. How a project name is spelled
+  was not varied.
 
 ## Use it in your own app
 
-- **Keep the list of what exists as its own memory.** Here, one fact per tracked project in a separate project.
-  `fact list --projects <roster>` returns all of it (not the top k), so the app can put the whole list in the
-  prompt, or check a name against it.
-- **Check names in code before asking a model.** `fact list --query Beacon` returning 0 is a deterministic "not
-  tracked"; `show_project()` in `demo.py` does exactly this. `search` cannot tell you something is absent: it always
-  returns its top hits.
-- **Don't rely on a "this is the complete list" document inside a boundary.** MemoryRouter attaches by relevance,
-  call by call, and a question about an unknown name is the one most likely to attach nothing.
+- **Tell the model it may have nothing.** One sentence (setup C) removed nearly all of the invented answers on
+  `gpt-4o-mini`, and all of them on three of the four other models tried. On `gpt-4.1-mini` it did not (see Measured),
+  so check it on the model you use.
+- **Send the list of what exists on every call, when it is short enough.** A list like this is about the names that are
+  *not* on it, and a question about such a name has little in common with it, so do not count on it being retrieved.
+- **Record open decisions.** "Project Fennel: go-live date not set yet, expected in January" is a fact that can be found;
+  a missing one is not.
+- **When the app knows the project, check first.** `fact list --query "Project Beacon:"` answers "is it ours?" without a
+  model.
 
 ## Troubleshooting
 
-- `this memorylake CLI has no 'router' command` — upgrade the CLI (v20261015 or later).
-- `MemoryRouter refused the call for lack of balance` — the memory steps still run; top up to see the answers.
-- `the documents are still processing after 6 minutes` — run again; the demo starts over.
-- `expected 6 roster facts` — the `fact add` call did not store all six; run again.
-- Leftovers from an interrupted run: `python3 demo.py cleanup` (everything is prefixed `mlu-prr-`).
+- `the CLI has no router command`: upgrade to v20261015 or later.
+- `MemoryRouter refused the call for lack of balance`: top up in the console; the memory steps still run.
+- `service busy; retry …`: a temporary 503 from the service; the demo retries on its own.
+- `the demo memory does not exist yet`: `ask` and `check` need one full run first.
 
 ## Files
 
-- `demo.py` — the whole demo (standard library only): CLI wrapper, setup, upload and import, the roster facts, the
-  roster lookup, checker, MemoryRouter calls, grading, cleanup
-- `data/pmo.json` — the six projects (with the logged values used to spot ⇄ answers), the four never-tracked
-  projects, the questions, the system prompt, the roster wording and the checker prompt
-- `data/logs/` — the six decision logs (plain ASCII Markdown)
-- `data/pmo-project-roster.md` — the roster document
-- `web/server.py`, `web/static/` — the browser companion (standard library HTTP + server-sent events)
+- `demo.py`: the whole demo, standard library only
+- `data/pmo.json`: the 36 projects, the roster wording, the system prompt and the 20 questions
+- `web/server.py`, `web/static/`: the browser companion (standard-library HTTP and server-sent events)

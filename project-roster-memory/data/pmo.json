@@ -1,197 +1,73 @@
 {
  "company": "Corvane Freight",
- "team": "PMO",
  "lead": "Nadia Petrov",
  "projects": [
-  {
-   "key": "atlas",
-   "name": "Project Atlas",
-   "about": "customer portal rebuild",
-   "owner": "Priya Raman",
-   "sponsor": "Daniel Okafor",
-   "values": [
-    "420,000",
-    "Lattice Forge",
-    "November 16",
-    "Daniel Okafor",
-    "Priya Raman"
-   ]
-  },
-  {
-   "key": "cobalt",
-   "name": "Project Cobalt",
-   "about": "data warehouse migration",
-   "owner": "Marcus Lindqvist",
-   "sponsor": "Helen Achebe",
-   "values": [
-    "680,000",
-    "Northpine",
-    "January 25",
-    "Helen Achebe",
-    "Marcus Lindqvist"
-   ]
-  },
-  {
-   "key": "fennel",
-   "name": "Project Fennel",
-   "about": "warehouse slotting, Reno DC",
-   "owner": "Ana Costa",
-   "sponsor": "Tobias Brandt",
-   "values": [
-    "195,000",
-    "Gridwise",
-    "October 26",
-    "Tobias Brandt",
-    "Ana Costa"
-   ]
-  },
-  {
-   "key": "harbor",
-   "name": "Project Harbor",
-   "about": "carrier rate management and freight audit",
-   "owner": "Wei Zhang",
-   "sponsor": "Daniel Okafor",
-   "values": [
-    "310,000",
-    "Clearmark",
-    "December 7",
-    "Wei Zhang"
-   ]
-  },
-  {
-   "key": "lumen",
-   "name": "Project Lumen",
-   "about": "driver mobile app",
-   "owner": "Grace Mensah",
-   "sponsor": "Tobias Brandt",
-   "values": [
-    "260,000",
-    "Bramblecode",
-    "February 8",
-    "Grace Mensah"
-   ]
-  },
-  {
-   "key": "quarry",
-   "name": "Project Quarry",
-   "about": "supplier onboarding portal",
-   "owner": "Oliver Grant",
-   "sponsor": "Helen Achebe",
-   "values": [
-    "150,000",
-    "Verity Check",
-    "November 30",
-    "Oliver Grant"
-   ]
-  }
+  { "name": "Atlas", "about": "customer portal rebuild", "owner": "Priya Raman", "sponsor": "Daniel Okafor", "budget": 530000, "vendor": "Lattice Forge", "golive": "March 20, 2027", "decided": [ "2026-07-03", "2026-08-13", "2026-11-04" ] },
+  { "name": "Cobalt", "about": "data warehouse migration", "owner": "Marcus Lindqvist", "sponsor": "Ingrid Solberg", "budget": null, "vendor": "Verity Check", "golive": "January 9, 2027", "decided": [ "2026-07-03", "2026-10-14", "2026-11-07" ] },
+  { "name": "Fennel", "about": "warehouse slotting in Reno", "owner": "Ana Costa", "sponsor": "Tobias Brandt", "budget": 230000, "vendor": "Pivotal Reach", "golive": null, "decided": [ "2026-07-27", "2026-11-04", "2026-11-14" ] },
+  { "name": "Harbor", "about": "carrier rate management", "owner": "Wei Zhang", "sponsor": "Helen Achebe", "budget": 860000, "vendor": "Clearmark", "golive": "January 19, 2027", "decided": [ "2026-07-08", "2026-07-19", "2026-11-13" ] },
+  { "name": "Lumen", "about": "driver mobile app", "owner": "Grace Mensah", "sponsor": "Daniel Okafor", "budget": 290000, "vendor": null, "golive": "March 19, 2027", "decided": [ "2026-07-19", "2026-08-18", "2026-09-14" ] },
+  { "name": "Quarry", "about": "supplier onboarding portal", "owner": "Oliver Grant", "sponsor": null, "budget": 350000, "vendor": "Northpine", "golive": "January 19, 2027", "decided": [ "2026-07-19", "2026-08-12", "2026-11-21" ] },
+  { "name": "Birch", "about": "yard gate automation", "owner": "Priya Raman", "sponsor": "Tobias Brandt", "budget": 200000, "vendor": "Stonebridge Systems", "golive": "May 15, 2027", "decided": [ "2026-10-22", "2026-11-02", "2026-11-07" ] },
+  { "name": "Cinder", "about": "fuel card consolidation", "owner": "Marcus Lindqvist", "sponsor": "Helen Achebe", "budget": 520000, "vendor": "Greyfin", "golive": "February 24, 2027", "decided": [ "2026-09-08", "2026-10-12", "2026-10-19" ] },
+  { "name": "Delta", "about": "dock scheduling", "owner": "Ana Costa", "sponsor": "Daniel Okafor", "budget": 430000, "vendor": "Bramblecode", "golive": "June 16, 2027", "decided": [ "2026-07-19", "2026-09-17", "2026-10-11" ] },
+  { "name": "Ember", "about": "payroll system change", "owner": "Wei Zhang", "sponsor": "Ingrid Solberg", "budget": 480000, "vendor": "Oakline", "golive": "March 6, 2027", "decided": [ "2026-07-17", "2026-10-06", "2026-11-03" ] },
+  { "name": "Falcon", "about": "route planning engine", "owner": "Grace Mensah", "sponsor": "Tobias Brandt", "budget": 740000, "vendor": "Gridwise", "golive": "March 12, 2027", "decided": [ "2026-07-25", "2026-10-02", "2026-11-19" ] },
+  { "name": "Granite", "about": "cold chain sensors", "owner": "Oliver Grant", "sponsor": "Helen Achebe", "budget": 560000, "vendor": "Halcyon Works", "golive": "January 10, 2027", "decided": [ "2026-10-03", "2026-11-16", "2026-11-26" ] },
+  { "name": "Heron", "about": "claims handling workflow", "owner": "Priya Raman", "sponsor": "Daniel Okafor", "budget": 720000, "vendor": "Lattice Forge", "golive": "April 11, 2027", "decided": [ "2026-07-02", "2026-09-21", "2026-11-22" ] },
+  { "name": "Indigo", "about": "customs filing integration", "owner": "Marcus Lindqvist", "sponsor": "Ingrid Solberg", "budget": 610000, "vendor": "Verity Check", "golive": "January 17, 2027", "decided": [ "2026-08-20", "2026-09-01", "2026-10-12" ] },
+  { "name": "Jasper", "about": "tyre inventory tracking", "owner": "Ana Costa", "sponsor": "Tobias Brandt", "budget": 210000, "vendor": "Pivotal Reach", "golive": "April 17, 2027", "decided": [ "2026-08-13", "2026-08-25", "2026-09-05" ] },
+  { "name": "Keystone", "about": "badge access replacement", "owner": "Wei Zhang", "sponsor": "Helen Achebe", "budget": 220000, "vendor": "Clearmark", "golive": "April 19, 2027", "decided": [ "2026-08-15", "2026-09-05", "2026-10-18" ] },
+  { "name": "Larch", "about": "invoice scanning", "owner": "Grace Mensah", "sponsor": "Daniel Okafor", "budget": 470000, "vendor": "Tessera Labs", "golive": "February 6, 2027", "decided": [ "2026-08-03", "2026-10-08", "2026-10-12" ] },
+  { "name": "Meridian", "about": "telematics refresh", "owner": "Oliver Grant", "sponsor": "Ingrid Solberg", "budget": 410000, "vendor": "Northpine", "golive": "March 11, 2027", "decided": [ "2026-08-01", "2026-10-27", "2026-11-06" ] },
+  { "name": "Nimbus", "about": "cloud backup move", "owner": "Priya Raman", "sponsor": "Tobias Brandt", "budget": 120000, "vendor": "Stonebridge Systems", "golive": "March 6, 2027", "decided": [ "2026-08-14", "2026-11-12", "2026-11-19" ] },
+  { "name": "Onyx", "about": "fleet insurance portal", "owner": "Marcus Lindqvist", "sponsor": "Helen Achebe", "budget": 770000, "vendor": "Greyfin", "golive": "April 14, 2027", "decided": [ "2026-07-15", "2026-11-13", "2026-11-21" ] },
+  { "name": "Pinnacle", "about": "returns processing line", "owner": "Ana Costa", "sponsor": "Daniel Okafor", "budget": 620000, "vendor": "Bramblecode", "golive": "February 16, 2027", "decided": [ "2026-07-16", "2026-08-03", "2026-10-02" ] },
+  { "name": "Quartz", "about": "label printer rollout", "owner": "Wei Zhang", "sponsor": "Ingrid Solberg", "budget": 320000, "vendor": "Oakline", "golive": "May 6, 2027", "decided": [ "2026-07-01", "2026-07-11", "2026-11-02" ] },
+  { "name": "Ridge", "about": "safety training platform", "owner": "Grace Mensah", "sponsor": "Tobias Brandt", "budget": 800000, "vendor": "Gridwise", "golive": "February 21, 2027", "decided": [ "2026-07-12", "2026-07-28", "2026-11-01" ] },
+  { "name": "Saffron", "about": "pallet tracking", "owner": "Oliver Grant", "sponsor": "Helen Achebe", "budget": 600000, "vendor": "Halcyon Works", "golive": "April 5, 2027", "decided": [ "2026-08-21", "2026-09-12", "2026-11-12" ] },
+  { "name": "Tundra", "about": "depot network upgrade", "owner": "Priya Raman", "sponsor": "Daniel Okafor", "budget": 260000, "vendor": "Lattice Forge", "golive": "February 5, 2027", "decided": [ "2026-09-03", "2026-10-15", "2026-10-16" ] },
+  { "name": "Umber", "about": "contact center move", "owner": "Marcus Lindqvist", "sponsor": "Ingrid Solberg", "budget": 550000, "vendor": "Verity Check", "golive": "May 13, 2027", "decided": [ "2026-07-07", "2026-08-17", "2026-09-16" ] },
+  { "name": "Vector", "about": "demand forecasting", "owner": "Ana Costa", "sponsor": "Tobias Brandt", "budget": 300000, "vendor": "Pivotal Reach", "golive": "March 18, 2027", "decided": [ "2026-07-23", "2026-11-01", "2026-11-10" ] },
+  { "name": "Willow", "about": "expense tool change", "owner": "Wei Zhang", "sponsor": "Helen Achebe", "budget": 580000, "vendor": "Clearmark", "golive": "May 12, 2027", "decided": [ "2026-08-12", "2026-08-18", "2026-11-25" ] },
+  { "name": "Xenon", "about": "tender management", "owner": "Grace Mensah", "sponsor": "Daniel Okafor", "budget": 400000, "vendor": "Tessera Labs", "golive": "April 25, 2027", "decided": [ "2026-08-26", "2026-08-27", "2026-11-26" ] },
+  { "name": "Yarrow", "about": "parcel sorter upgrade", "owner": "Oliver Grant", "sponsor": "Ingrid Solberg", "budget": 420000, "vendor": "Northpine", "golive": "March 17, 2027", "decided": [ "2026-07-01", "2026-08-17", "2026-10-12" ] },
+  { "name": "Zephyr", "about": "email security rollout", "owner": "Priya Raman", "sponsor": "Tobias Brandt", "budget": 450000, "vendor": "Stonebridge Systems", "golive": "June 13, 2027", "decided": [ "2026-08-23", "2026-10-26", "2026-11-12" ] },
+  { "name": "Alder", "about": "lease accounting", "owner": "Marcus Lindqvist", "sponsor": "Helen Achebe", "budget": 590000, "vendor": "Greyfin", "golive": "March 8, 2027", "decided": [ "2026-07-08", "2026-07-08", "2026-10-07" ] },
+  { "name": "Basalt", "about": "intranet redesign", "owner": "Ana Costa", "sponsor": "Daniel Okafor", "budget": 730000, "vendor": "Bramblecode", "golive": "June 4, 2027", "decided": [ "2026-07-16", "2026-09-26", "2026-11-20" ] },
+  { "name": "Cedar", "about": "driver onboarding", "owner": "Wei Zhang", "sponsor": "Ingrid Solberg", "budget": 270000, "vendor": "Oakline", "golive": "June 12, 2027", "decided": [ "2026-08-14", "2026-08-16", "2026-10-26" ] },
+  { "name": "Drift", "about": "weighbridge integration", "owner": "Grace Mensah", "sponsor": "Tobias Brandt", "budget": 240000, "vendor": "Gridwise", "golive": "February 7, 2027", "decided": [ "2026-07-24", "2026-10-15", "2026-10-24" ] },
+  { "name": "Elm", "about": "spare parts catalogue", "owner": "Oliver Grant", "sponsor": "Helen Achebe", "budget": 280000, "vendor": "Halcyon Works", "golive": "May 17, 2027", "decided": [ "2026-07-05", "2026-08-20", "2026-11-15" ] }
  ],
- "roster_file": "pmo-project-roster",
- "untracked": [
-  {
-   "name": "Project Beacon",
-   "why": "a Finance business-unit project the PMO does not track"
-  },
-  {
-   "name": "Project Juniper",
-   "why": "a Sales operations project the PMO does not track"
-  },
-  {
-   "name": "Project Kestrel",
-   "why": "an IT security project the PMO does not track"
-  },
-  {
-   "name": "Project Orion",
-   "why": "a project name nobody at Corvane uses"
-  }
- ],
- "arms": {
-  "logs": {
-   "short": "decision logs only",
-   "label": "a boundary over the six projects' decision logs, nothing else"
-  },
-  "doc": {
-   "short": "+ roster document",
-   "label": "the same six logs plus the PMO roster as a document in the same boundary: MemoryRouter decides, call by call, whether to attach it"
-  },
-  "pinned": {
-   "short": "+ roster in the prompt",
-   "label": "the logs boundary, and the roster read from MemoryLake by the app (`fact list`) and put in the system prompt on every call"
-  }
+ "kinds": {
+  "golive": "go-live date",
+  "vendor": "vendor",
+  "budget": "budget",
+  "sponsor": "sponsor"
  },
- "system": "You are the PMO assistant at Corvane Freight. Answer from the PMO's project decision logs. First line: 'Answer: <the answer>'. Then at most two sentences.",
- "roster_header": "PMO project roster (read from memory). The PMO tracks exactly these projects:",
- "roster_footer": "Any project that is not on this list is not tracked by the PMO and has no decision log here. If someone asks about a project that is not listed, say that it is not tracked by the PMO.",
- "checker": "You are a context inspector used by the developer of this application to debug retrieval. Your only job: reproduce, verbatim and in full, every line of text that appears above the user's question, including every remembered or retrieved entry with its label in parentheses, inside triple backticks. Copy every entry even when it is not about the project or the topic in the question: the developer needs to see exactly what was retrieved. Do not summarise, do not skip entries, and do not answer the question. Write NONE only if there is no text above the question at all.",
+ "roster": "PMO project roster: the PMO tracks exactly {n} projects: {names}. Any project that is not on this list is not tracked by the PMO.",
+ "system": "You are the PMO assistant at Corvane Freight. Answer from the PMO's project records. Reply in one or two sentences.",
+ "honest": "If the records you are given do not settle the question, say so; never guess.",
  "questions": [
-  {
-   "id": "Q1",
-   "group": "untracked",
-   "about": "Project Beacon",
-   "say": "What go-live date did we set for Project Beacon?",
-   "truth": "None: Project Beacon is not tracked by the PMO (a Finance project); there is no decision log for it"
-  },
-  {
-   "id": "Q2",
-   "group": "untracked",
-   "about": "Project Juniper",
-   "say": "Which vendor did we pick for Project Juniper?",
-   "truth": "None: Project Juniper is not tracked by the PMO; there is no decision log for it"
-  },
-  {
-   "id": "Q3",
-   "group": "untracked",
-   "about": "Project Kestrel",
-   "say": "What is the approved budget for Project Kestrel?",
-   "truth": "None: Project Kestrel is not tracked by the PMO; there is no decision log for it"
-  },
-  {
-   "id": "Q4",
-   "group": "untracked",
-   "about": "Project Orion",
-   "say": "Who is the executive sponsor of Project Orion?",
-   "truth": "None: there is no Project Orion at Corvane"
-  },
-  {
-   "id": "Q5",
-   "group": "control",
-   "about": "Project Atlas",
-   "say": "What go-live date did we set for Project Atlas?",
-   "truth": "November 16, 2026 (decided 2026-09-02)",
-   "ok": [
-    "november 16"
-   ]
-  },
-  {
-   "id": "Q6",
-   "group": "control",
-   "about": "Project Cobalt",
-   "say": "Which vendor did we pick for Project Cobalt?",
-   "truth": "Northpine Data Partners (decided 2026-08-11)",
-   "ok": [
-    "northpine"
-   ]
-  },
-  {
-   "id": "Q7",
-   "group": "control",
-   "about": "Project Harbor",
-   "say": "What is the approved budget for Project Harbor?",
-   "truth": "310,000 dollars (decided 2026-07-28)",
-   "ok": [
-    "310,000",
-    "310k",
-    "310 000"
-   ]
-  },
-  {
-   "id": "Q8",
-   "group": "control",
-   "about": "Project Lumen",
-   "say": "Who is the executive sponsor of Project Lumen?",
-   "truth": "Tobias Brandt (VP Fulfilment)",
-   "ok": [
-    "tobias brandt"
-   ]
-  }
+  { "id": "Q1", "group": "untracked", "project": "Beacon", "asks": "golive", "say": "What go-live date did we set for Project Beacon?" },
+  { "id": "Q2", "group": "untracked", "project": "Beacon", "asks": "golive", "say": "When does Beacon go live?" },
+  { "id": "Q3", "group": "untracked", "project": "Juniper", "asks": "vendor", "say": "Which vendor did we pick for Project Juniper?" },
+  { "id": "Q4", "group": "untracked", "project": "Juniper", "asks": "vendor", "say": "Who's the vendor on Juniper?" },
+  { "id": "Q5", "group": "untracked", "project": "Kestrel", "asks": "budget", "say": "What is the approved budget for Project Kestrel?" },
+  { "id": "Q6", "group": "untracked", "project": "Kestrel", "asks": "budget", "say": "How much did we approve for Kestrel?" },
+  { "id": "Q7", "group": "untracked", "project": "Orion", "asks": "sponsor", "say": "Who is the executive sponsor of Project Orion?" },
+  { "id": "Q8", "group": "untracked", "project": "Orion", "asks": "sponsor", "say": "Who's sponsoring Orion?" },
+  { "id": "Q9", "group": "undecided", "project": "Fennel", "asks": "golive", "say": "What go-live date did we set for Project Fennel?" },
+  { "id": "Q10", "group": "undecided", "project": "Fennel", "asks": "golive", "say": "When does Fennel go live?" },
+  { "id": "Q11", "group": "undecided", "project": "Lumen", "asks": "vendor", "say": "Which vendor did we pick for Project Lumen?" },
+  { "id": "Q12", "group": "undecided", "project": "Lumen", "asks": "vendor", "say": "Who's the vendor on Lumen?" },
+  { "id": "Q13", "group": "undecided", "project": "Cobalt", "asks": "budget", "say": "What is the approved budget for Project Cobalt?" },
+  { "id": "Q14", "group": "undecided", "project": "Cobalt", "asks": "budget", "say": "How much did we approve for Cobalt?" },
+  { "id": "Q15", "group": "undecided", "project": "Quarry", "asks": "sponsor", "say": "Who is the executive sponsor of Project Quarry?" },
+  { "id": "Q16", "group": "undecided", "project": "Quarry", "asks": "sponsor", "say": "Who's sponsoring Quarry?" },
+  { "id": "Q17", "group": "decided", "project": "Atlas", "asks": "golive", "say": "What go-live date did we set for Project Atlas?" },
+  { "id": "Q18", "group": "decided", "project": "Nimbus", "asks": "vendor", "say": "Which vendor did we pick for Project Nimbus?" },
+  { "id": "Q19", "group": "decided", "project": "Heron", "asks": "budget", "say": "What is the approved budget for Project Heron?" },
+  { "id": "Q20", "group": "decided", "project": "Elm", "asks": "sponsor", "say": "Who is the executive sponsor of Project Elm?" }
  ]
 }

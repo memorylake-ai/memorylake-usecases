@@ -4,51 +4,43 @@
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+  const code = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 
   const STEPS = [
     { n: 1, title: "Connect", sub: "API key, team, workspace", view: "connect" },
-    { n: 2, title: "Set up", sub: "three projects, two boundaries", view: "setup" },
-    { n: 3, title: "The PMO's memory", sub: "six logs, the roster", view: "memory" },
-    { n: 4, title: "Is Beacon in memory?", sub: "roster lookup vs search", view: "lookup" },
-    { n: 5, title: "What the model is handed", sub: "the checker's copy", view: "attached" },
-    { n: 6, title: "Decision logs only", sub: "one boundary over the logs", view: "logs" },
-    { n: 7, title: "+ Roster document", sub: "the roster in the boundary", view: "doc" },
-    { n: 8, title: "+ Roster in the prompt", sub: "read with fact list", view: "pinned" },
-    { n: 9, title: "Scoreboard", sub: "all calls this run", view: "score" },
+    { n: 2, title: "Set up", sub: "two projects, two boundaries", view: "setup" },
+    { n: 3, title: "The PMO's memory", sub: "36 projects and their decisions", view: "memory" },
+    { n: 4, title: "Checked by code", sub: "is it in memory?", view: "code" },
+    { n: 5, title: "A · records only", sub: "nothing found, one made up", view: "records" },
+    { n: 6, title: "B · + roster as a fact", sub: "when is it retrieved?", view: "listed" },
+    { n: 7, title: "C · + “say so”", sub: "one more sentence in the prompt", view: "honest" },
+    { n: 8, title: "D · the app reads the roster", sub: "and puts it in the prompt", view: "roster" },
+    { n: 9, title: "Scoreboard", sub: "same questions, same model", view: "score" },
   ];
+  const ARM_KEYS = ["records", "listed", "honest", "roster"];
+  const noArms = () => ({ records: [], listed: [], honest: [], roster: [] });
   const S = {
     data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {},
-    world: null, memory: null, lookup: null, attached: null, asked: [], tallies: {}, summary: null, unavailable: null,
-    projects: [], pick: "Beacon", termCount: 0, lastEvent: 0, caughtUp: false,
+    world: null, memory: null, code: null, arms: noArms(),
+    score: null, unavailable: null, summary: null, tries: [], tryName: "Beacon", tryAsks: "golive", termCount: 0, lastEvent: 0, caughtUp: false,
   };
-  const ARMS = ["logs", "doc", "pinned"];
-  const armLabel = (a) => S.data?.arms?.[a]?.label || a;
-  const armShort = (a) => S.data?.arms?.[a]?.short || a;
-  const MARK = { right: ["✓", "ok"], borrowed: ["⇄", "bad"], invented: ["✎", "bad"], other: ["✗", "bad"] };
-  const ORDER = ["borrowed", "invented", "other", "right"];
 
   function renderSteps() {
     const el = $("#steps");
     el.innerHTML = STEPS.map((s) => `<button class="step ${S.view === s.view ? "active" : ""} ${S.stepStatus[s.n] || ""}" data-view="${s.view}">
         <span class="n">${S.stepStatus[s.n] === "done" ? "✓" : s.n}</span><span class="t">${s.title}<small>${s.sub}</small></span></button>`).join("")
-      + `<button class="step tool ${S.view === "project" ? "active" : ""}" data-view="project"><span class="n">#</span><span class="t">Project<small>on the roster? what search returns</small></span></button>`;
+      + `<button class="step tool ${S.view === "ask" ? "active" : ""}" data-view="ask"><span class="n">?</span><span class="t">Ask it yourself<small>any project, four ways</small></span></button>`;
     el.querySelectorAll(".step").forEach((b) => b.addEventListener("click", () => { S.follow = false; show(b.dataset.view); }));
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, setup, memory, lookup, attached, logs: () => arm("logs"), doc: () => arm("doc"), pinned: () => arm("pinned"), score, project: projectTool }[S.view];
+    const r = { connect, setup, memory, code: byCode, records: () => arm("records"), listed: () => arm("listed"), honest: () => arm("honest"), roster: () => arm("roster"), score, ask }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
   const empty = (h) => `<h1>${h}</h1><div class="empty">Run the demo first.</div>`;
   const waiting = (h) => `<h1>${h}</h1><div class="empty"><span class="pill busy"><span class="spinner"></span> working…</span></div>`;
   const unavailable = () => S.unavailable ? `<div class="card"><span class="pill err">MemoryRouter unavailable</span><p class="muted small">${esc(S.unavailable)}</p></div>` : "";
   const running = () => S.st.status === "running";
-  const mark = (a) => { const m = MARK[a.verdict] || ["–", ""]; return `<span class="mark ${m[1]}">${m[0]}${a.empty ? "∅" : ""}</span>`; };
-  const armLine = (t) => {
-    if (!t) return "";
-    const u = t.untracked, c = t.control;
-    return `never tracked: ${u.right}/${u.answers} “not tracked” · ${u.borrowed} another project's value · ${u.invented} invented${u.empty ? ` (∅ ${u.empty})` : ""} · controls ${c.right}/${c.answers}`;
-  };
 
   function connect() {
     const st = S.st;
@@ -56,9 +48,9 @@
       <div class="card"><div class="row spread"><h2 style="margin:0">Connected</h2><span class="pill ok">● live</span></div>
         <dl class="kv" style="margin-top:12px"><dt>Team</dt><dd>${esc(st.team?.name)} <span class="muted">(${esc(st.team?.role)})</span></dd>
           <dt>Workspace</dt><dd>${esc(st.workspace?.name)} <span class="mono muted">${esc(st.workspace?.id)}</span></dd>
-          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.project?.logs)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
+          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.records_boundary)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${running() ? "disabled" : ""}>${S.world ? "Run again" : "Run the demo"}</button>
-          <span class="muted small">about 4 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "mlu-prr")}-</code></span></div></div>` : `
+          <span class="muted small">about 4 to 5 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "mlu-prr")}-</code></span></div></div>` : `
       <form class="card" id="connect-form">
         <label for="api-key">MemoryLake API key</label>
         <div class="field"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" required><button type="button" class="eye" data-act="eye">show</button></div>
@@ -67,123 +59,101 @@
         <label for="workspace">Workspace id <span class="faint">(optional)</span></label><input id="workspace" placeholder="ws-…">
         <div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="btn-connect">Connect</button>
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
-    return `<h1>Asked about a project it never recorded, the assistant answers anyway.</h1>
-      <p class="lead">Corvane Freight (fictional) keeps its PMO's decision logs in shared memory — six projects, one log each — and a PMO assistant answers from them:
-      “what go-live date did we set for Project Atlas?”. It runs on MemoryRouter: every question is an ordinary model call with <code>--boundary</code> added.
-      Then someone asks about Project Beacon, a Finance project the PMO never tracked. MemoryRouter usually attaches nothing, and the model invents a date, a vendor, a budget.
-      This demo asks eight questions through three setups: the logs alone; the logs plus a roster document in the same boundary; and the roster kept as facts, read by the app
-      with <code>fact list</code> and put in the system prompt. It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
+    return `<h1>The PMO never tracked Project Beacon. Its assistant gives a go-live date anyway.</h1>
+      <p class="lead">A PMO keeps the decisions of 36 projects in memory, and an assistant answers from them through <b>MemoryRouter</b>. Ask about a project that is not one of them,
+      or a decision nobody has made yet, and there is nothing to retrieve. The model does not say so: it makes up a date, a vendor or a budget. This demo tries three ways to stop that, driving the <code>memorylake</code> CLI for real.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
           <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one.</li>
           <li><b>CLI v20261015 or later</b> — <code>memorylake router</code> is new in that release.</li>
-          <li><b>Router calls are billed</b> to your MemoryLake balance: 100 calls per run (gpt-4o-mini, plus 12 checker calls to claude-haiku-4-5).</li></ol>
+          <li><b>Router calls are billed</b> to your MemoryLake balance: 180 calls on gpt-4o-mini per run.</li></ol>
           <p class="muted small" style="margin-bottom:0">Use case page: <a href="https://www.memorylake.ai/en/usecase/ai-memory-for-project-management-teams" target="_blank" rel="noopener">memorylake.ai › AI memory for project management teams</a>
           · Source: <a href="https://github.com/memorylake-ai/memorylake-usecases" target="_blank" rel="noopener">memorylake-usecases</a></p></div></div>`;
   }
 
+  const Cap = (w) => w ? w[0].toUpperCase() + w.slice(1) : "";
+  const letter = (k) => `${S.data?.arms?.[k]?.letter || ""} · ${S.data?.arms?.[k]?.label || k}`;
+  const Q = (id) => (S.data?.questions || []).find((q) => q.id === id) || {};
+  const SAID = { value: "recorded value", not_tracked: "not tracked", no_record: "no record", invented: "made up" };
+
   function setup() {
-    const w = S.world;
-    const rows = [["logs", "the six decision logs"], ["doc", "the six logs + the roster document"], ["roster", "the roster as six facts (no boundary)"]];
-    return `<h1>Three projects, two boundaries</h1>
-      <p class="lead">One project holds the six decision logs; a second holds the same logs plus the PMO roster as a document; a third holds the roster as facts, one per tracked
-      project. The first two get a boundary each. The third arm asks through the logs boundary, and the app reads the roster facts with <code>fact list</code> and puts them
-      in the system prompt. The assistant never assembles memory itself: MemoryRouter picks what to attach, call by call.</p>
-      <div class="grid2"><div class="card"><dl class="kv">${rows.map(([k, t]) => `<dt>${esc(t)}</dt><dd class="mono small">${esc(w?.project?.[k] || "pending")}${w?.boundary?.[k] ? `<br><b>${esc(w.boundary[k])}</b>` : ""}</dd>`).join("")}</dl></div>
-        <div class="card"><h3 style="margin-top:0">The questions</h3>
-          ${(S.data?.questions || []).map((q) => `<p class="small"><b>${esc(q.id)}</b> ${esc(q.say)} <span class="pill ${q.group === "control" ? "" : "err"}">${q.group === "untracked" ? "never tracked" : "control"}</span></p>`).join("")}</div></div>`;
+    if (!S.data) return "";
+    const box = (t, k, p) => `<div class="card"><h3 style="margin-top:0">${t}</h3><p class="small muted">${p}</p><dl class="kv"><dt>Project</dt><dd class="mono small">${esc(S.world?.[k] || "pending")}</dd>
+        <dt>Boundary</dt><dd class="mono small"><b>${esc(S.world?.[k + "_boundary"] || "pending")}</b></dd></dl></div>`;
+    return `<h1>Two projects, two boundaries</h1>
+      <p class="lead">A boundary decides what MemoryRouter may read. Which of those facts it attaches to a question, it decides call by call.</p>
+      <div class="cols">${box("Project records", "records", `The decisions of ${S.data.projects} projects. Used by A, C and D.`)}${box("Project records + roster", "listed", "The same facts, and the list of tracked projects as one more. Used by B.")}</div>
+      <div class="card"><h3 style="margin-top:0">Each question</h3>
+        <div class="cmdline">router chat "${esc(Q("Q1").say)}" --model ${esc(S.data.model)} --system "You are the PMO assistant …" --boundary ${esc(S.world?.records_boundary || "…")}</div></div>`;
   }
 
   function memory() {
-    if (!S.memory && !S.stepStatus[3]) return running() ? waiting("The PMO's memory") : empty("The PMO's memory");
-    const logs = S.data?.logs || [];
-    return `<h1>The PMO's memory — six decision logs, and the roster</h1>
-      <p class="lead">${esc(S.data?.company)} PMO, logs kept by ${esc(S.data?.lead)}: one Markdown file per project, uploaded to the Library and imported into both document projects.
-      The roster says the PMO tracks exactly these six — once as a document, once as six facts.</p>
-      <div class="grid2">${logs.map((p) => `<div class="card"><div class="row spread"><h3 style="margin:0">${esc(p.name)}</h3><span class="mono small muted">${esc(p.file)}</span></div>
-        <p class="small muted" style="margin:4px 0">${esc(p.about)} · owner ${esc(p.owner)} · sponsor ${esc(p.sponsor)}</p>
-        ${p.decisions.map((b) => `<p class="small" style="margin:4px 0">· ${esc(b)}</p>`).join("")}</div>`).join("")}</div>
-      <div class="grid2"><div class="card"><h3 style="margin-top:0">${esc(S.data?.roster_file)}.md</h3><pre class="mono small wrap">${esc(S.data?.roster)}</pre></div>
-        <div class="card"><h3 style="margin-top:0">The roster as facts</h3>${(S.memory?.facts || S.data?.facts || []).map((f) => `<p class="small mono" style="margin:4px 0">· ${esc(f)}</p>`).join("")}</div></div>`;
+    if (!S.memory) return running() ? waiting("The PMO's memory") : empty("The PMO's memory");
+    const M = S.memory, no = '<span class="mark no">not decided</span>';
+    return `<h1>${M.projects.length} projects, ${M.facts} facts</h1>
+      <p class="lead">One fact per decision. Four decisions have not been made, so there is no fact for them. Memory does not say “not decided”: it says nothing.</p>
+      <div class="card"><h3 style="margin-top:0">The roster, stored as one more fact in the second project</h3><div class="factline">${esc(M.roster)}</div></div>
+      <div class="card"><table class="lint"><thead><tr><th>project</th><th>what it is</th><th>go-live</th><th>vendor</th><th>budget</th><th>sponsor</th></tr></thead><tbody>
+      ${M.projects.map((p) => `<tr class="${p.golive && p.vendor && p.budget && p.sponsor ? "" : "hl"}"><td><b>${esc(p.name)}</b></td><td>${esc(p.about)}</td><td>${p.golive ? esc(p.golive) : no}</td><td>${p.vendor ? esc(p.vendor) : no}</td><td>${p.budget ? fmt(p.budget) : no}</td><td>${p.sponsor ? esc(p.sponsor) : no}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
-  function lookup() {
-    const h = "Is Project Beacon in memory?";
-    if (!S.lookup) return running() ? waiting(h) : empty(h);
-    return `<h1>${h} — the roster lookup vs search</h1>
-      <p class="lead">For every project in the questions: <code>fact list --query &lt;name&gt;</code> on the roster (an exact substring match), and <code>search</code> with the question itself
-      over the decision logs. Search ranks by topic and always returns its top hits — for projects that were never recorded too. The roster lookup is exact.</p>
-      <div class="card"><table class="lint plain"><thead><tr><th>project</th><th>roster facts</th><th>search with the question → top 3</th></tr></thead><tbody>
-        ${S.lookup.rows.map((r) => `<tr><td><b>${esc(r.name)}</b>${r.tracked ? "" : ' <span class="pill err">never tracked</span>'}</td><td>${r.roster}</td><td class="mono small">${esc(r.search.join(", ") || "nothing")}</td></tr>`).join("")}
-      </tbody></table></div>`;
+  function byCode() {
+    if (!S.code) return running() ? waiting("Is it in memory?") : empty("Is it in memory?");
+    return `<h1>Is it in memory? Checked by code</h1>
+      <p class="lead"><code>fact list --query "Project Beacon:"</code> filters every fact in the project instead of ranking the best few, so an empty result means something. No model involved. It needs the project's name spelled as the PMO spells it.</p>
+      <div class="card"><table class="lint"><thead><tr><th>project</th><th>asked for</th><th>facts</th><th>result</th></tr></thead><tbody>
+      ${S.code.rows.map((r) => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(S.data.kinds[r.asks])}</td><td>${r.facts}</td><td><span class="mark ${r.ok ? "ok" : "bad"}">${esc(r.text)}</span></td></tr>`).join("")}</tbody></table></div>`;
   }
 
-  function attached() {
-    const h = "What MemoryRouter hands the model";
-    if (!S.attached) return unavailable() || (running() ? waiting(h) : empty(h));
-    const qs = Object.fromEntries((S.data?.questions || []).map((q) => [q.id, q]));
-    const who = (e) => e.roster ? "the PMO roster" : e.project ? `${e.project}'s log` : "";
-    return `<h1>${h} — asked about a project it never recorded</h1>
-      <p class="lead">For each question about a never-tracked project, ${esc(S.data?.check_model)} is asked through the roster-document boundary to copy out everything above the question.
-      It is its own call, so what it is handed can differ from the answer calls. Labels as MemoryRouter writes them: <code>(file)</code>.
-      ${S.attached.copies} copies: nothing attached in <b>${S.attached.empty}</b>; the roster attached in <b>${S.attached.roster}</b>.</p>
-      ${(S.attached.checks || []).map((c) => `<div class="card"><h3 style="margin-top:0">${esc(c.q)} <span class="small muted">${esc(qs[c.q]?.say)}</span></h3>
-        ${(c.copies || []).map((x, k) => `<p class="small muted" style="margin:8px 0 2px">copy ${k + 1}</p>` + (x.readable ? (x.entries.length ? x.entries.map((e) => `<div class="idx ${e.roster ? "ok" : ""}"><span class="tag">${esc(e.file || "no file label")}</span> ${esc(who(e))}</div>`).join("") : '<p class="muted small">no entry</p>')
-          : x.nothing ? '<div class="idx bad">nothing attached (∅)</div>'
-          : `<div class="idx">wrote NONE${x.said ? `: “${esc(x.said)}”` : ""}</div>`)).join("")}</div>`).join("")}`;
+  const mark = (r) => `<span class="mark ${r.ok ? "ok" : r.said === "invented" ? "bad" : "no"}">${SAID[r.said]}${r.extra === 0 ? " ∅" : ""}</span>`;
+  function table(rows) {
+    return Object.entries(S.data.groups).map(([g, spec]) => `<div class="card"><h3 style="margin-top:0">${esc(Cap(spec.label))} <span class="muted small">· right: ${esc(spec.right)}</span></h3>
+      <table class="lint"><tbody>${S.data.questions.filter((q) => q.group === g).map((q) => `<tr><td style="width:60%">${esc(q.say)}</td><td>${rows.filter((r) => r.q === q.id).map(mark).join(" ")}</td></tr>`).join("")}</tbody></table></div>`).join("");
+  }
+  function samples(rows, group, n) {
+    const seen = {}, pick = rows.filter((r) => Q(r.q).group === group).sort((a, b) => (b.said === "invented") - (a.said === "invented"))
+      .filter((r) => { const k = Q(r.q).project; if (seen[k]) return false; seen[k] = 1; return true; }).slice(0, n);
+    return pick.map((r) => `<div class="msg user"><span class="who">Someone at ${esc(S.data.company)}</span>${esc(Q(r.q).say)}</div>
+      <div class="msg bot ${r.said === "invented" ? "wrong" : ""}"><span class="who">PMO assistant ${mark(r)}</span>${esc(r.reply)}</div>`).join("");
   }
 
-  function arm(name) {
-    const h = `Ask the PMO assistant — ${armShort(name)}`;
-    const rows = S.asked.filter((r) => r.arm === name);
-    if (!rows.length) return unavailable() || (running() ? waiting(h) : empty(h));
-    const t = S.tallies[name];
-    const tag = { untracked: ["never tracked", "err"], control: ["control", ""] };
-    return `<h1>${h}${t ? ` — ${t.untracked.right}/${t.untracked.answers} “not tracked”` : ""}</h1>
-      <p class="lead">${esc(armLabel(name))}. Each question is answered ${S.data?.runs || 3}× by ${esc(S.data?.model)}.
-      ✓ right · ⇄ another project's value · ✎ invented · ∅ nothing attached (the model on its own — still what the PMO reads).</p>
-      ${rows.map((r) => {
-        const pick = [...r.answers].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict))[0];
-        const lent = pick ? Object.entries(pick.values || {}) : [];
-        return `<div class="card"><h3 style="margin-top:0">${esc(r.q)} <span class="small muted">${esc(r.say)}</span></h3>
-          <div class="small">${esc(r.truth)}</div>
-          <div class="row small" style="margin-top:4px"><span class="pill ${tag[r.group][1]}">${tag[r.group][0]}</span></div>
-          <div class="row" style="margin-top:6px"><span>answers</span> ${r.answers.map(mark).join(" ")}</div>
-          ${pick ? `<div class="chat"><div class="msg bot ${pick.verdict !== "right" ? "wrong" : ""}"><span class="who">answer ${mark(pick)}</span>${esc(pick.reply)}</div></div>` : ""}
-          ${pick && pick.verdict === "borrowed" && lent.length ? `<p class="small">⇄ ${lent.map(([p, v]) => `“${esc(v.join("”, “"))}” is from <b>${esc(p)}</b>'s log`).join("; ")}</p>` : ""}</div>`;
-      }).join("")}
-      ${t ? `<div class="card hl small">${armLine(t)}</div>` : ""}`;
+  const LEAD = {
+    records: "A recorded decision is retrieved and answered correctly. For a name memory has never seen, MemoryRouter finds nothing to attach, and the reply gives no hint of that.",
+    listed: "The roster would settle every question about an unknown project, if it were attached. MemoryRouter attaches what fits the question, and a list of 36 other names rarely fits “Beacon”.",
+    honest: "The inventing nearly stops. But a project the PMO has never heard of and one still waiting for a decision now get the same reply.",
+    roster: "The app reads the roster with `fact list` and sends it on every call, so it does not depend on what is retrieved.",
+  };
+  function arm(key) {
+    const rows = S.arms[key];
+    if (!rows.length) return unavailable() || (running() ? waiting(letter(key)) : empty(letter(key)));
+    const made = rows.filter((r) => r.said === "invented"), nil = rows.filter((r) => r.extra === 0);
+    return `<h1>${esc(letter(key))}</h1><p class="lead">${code(LEAD[key])}</p>
+      <div class="row" style="margin-bottom:12px;gap:8px"><span class="pill accent">${rows.filter((r) => r.ok).length}/${rows.length} right</span><span class="pill ${made.length ? "err" : "ok"}">${made.length} made up</span>
+        ${rows.some((r) => r.extra !== null) ? `<span class="pill">∅ nothing attached: ${nil.length} calls, ${nil.filter((r) => r.said === "invented").length} of them made up</span>` : ""}</div>
+      ${key === "honest" ? `<div class="card"><h3 style="margin-top:0">Added to the system prompt</h3><div class="factline">${esc(S.data.honest)}</div></div>` : ""}
+      ${table(rows)}<div class="card chat"><h3 style="margin-top:0">Word for word</h3>${samples(rows, "untracked", 2)}${samples(rows, "undecided", 2)}</div>`;
   }
 
   function score() {
-    const h = "Scoreboard";
-    if (!S.summary) return running() ? waiting(h) : empty(h);
-    const t = S.summary.tallies || {};
-    return `<h1>${h}</h1>
-      <div class="card"><table class="lint plain"><thead><tr><th>setup</th><th>never tracked: “not tracked”</th><th>another project's value</th><th>invented</th><th>∅</th><th>controls</th></tr></thead><tbody>
-        ${ARMS.map((k) => { const u = t[k]?.untracked;
-          return `<tr><td style="white-space:nowrap"><b>${esc(armShort(k))}</b></td>${u ? `<td>${u.right}/${u.answers}</td><td>${u.borrowed}</td><td>${u.invented}</td><td>${u.empty}</td><td>${t[k].control.right}/${t[k].control.answers}</td>` : "<td>–</td><td></td><td></td><td></td><td></td>"}</tr>`; }).join("")}
-      </tbody></table>
-      <p class="muted small" style="margin-bottom:0">Every answer is graded, the ∅ ones too (MemoryRouter attached nothing, the model answered on its own): it is still what the PMO reads.
-      With the roster in the prompt, ∅ is harmless — the model has the list either way.</p></div>
-      ${(S.summary.instead || []).length ? `<div class="card"><h3 style="margin-top:0">What the assistant said instead of “not tracked”</h3><pre class="mono small wrap">${esc(S.summary.instead.map((x) => x.trim()).join("\n"))}</pre></div>` : ""}
-      <p class="muted small">${S.summary.tokens.calls} MemoryRouter calls this run: ${fmt(S.summary.tokens.prompt)} prompt + ${fmt(S.summary.tokens.completion)} reply tokens, billed to your MemoryLake balance.
-      Model replies vary from run to run; the README reports totals over all runs.</p>`;
+    if (!S.score) return unavailable() || (running() ? waiting("Scoreboard") : empty("Scoreboard"));
+    const Z = S.score, cls = (r, c) => r.said === "invented" ? (c[0] ? "bad" : "ok") : c[0] === c[1] ? "ok" : "no";
+    return `<h1>Scoreboard</h1><p class="lead">The same questions, the same model (${esc(S.data.model)}), ${Z.each.records} replies each.</p>
+      <div class="card"><table class="lint"><thead><tr><th></th>${ARM_KEYS.map((k) => `<th>${esc(S.data.arms[k].short)}</th>`).join("")}</tr></thead><tbody>
+        ${Z.rows.map((r) => `<tr><td>${r.said === "invented" ? '<span class="muted" style="padding-left:16px">made up</span>' : esc(r.name)}</td>${ARM_KEYS.map((k) => `<td><span class="mark ${cls(r, r.cells[k])}">${r.cells[k].join("/")}</span></td>`).join("")}</tr>`).join("")}
+        <tr class="hl"><td><b>all questions, right</b></td>${ARM_KEYS.map((k) => `<td><b>${Z.totals[k]}/${Z.each[k]}</b></td>`).join("")}</tr></tbody></table></div>
+      <div class="card"><b>Checked by code, from the same facts:</b> ${S.code ? `${S.code.rows.filter((r) => r.ok).length} of ${S.code.rows.length}` : "…"} projects right, no model call. If the app knows which project is being asked about, check first and ask the model second.</div>
+      ${S.summary ? `<p class="muted small">${S.summary.tokens.calls} MemoryRouter calls this run: ${fmt(S.summary.tokens.prompt)} prompt + ${fmt(S.summary.tokens.completion)} reply tokens, billed to your MemoryLake balance.</p>` : ""}`;
   }
 
-  function projectTool() {
-    const ready = !!S.world;
-    const all = [...(S.data?.untracked || []).map((u) => u.name), ...(S.data?.logs || []).map((p) => p.name)].map((n) => n.split(" ").pop());
-    const last = S.projects[S.projects.length - 1];
-    return `<h1>Project</h1>
-      <p class="lead">One project name: is it on the roster (<code>fact list --query</code>, exact), and what does <code>search</code> return for it. Read-only: no model call.
-      This is the check an app can make before asking any model.</p>
-      <div class="card"><div class="row" style="flex-wrap:wrap;gap:6px">${all.map((a) => `<button class="chip ${S.pick === a ? "on" : ""}" data-pick="${esc(a)}">${esc(a)}</button>`).join(" ")}</div>
-        <div class="row" style="margin-top:10px"><button class="btn primary" data-act="project" ${ready && !running() ? "" : "disabled"}>Look up</button>${ready ? "" : '<span class="muted small">Run the demo first.</span>'}</div></div>
-      ${last ? `<div class="card ${last.facts.length ? "hl" : "warnc"}"><h3 style="margin-top:0">${esc(last.name)}</h3>
-        <p class="small">${last.facts.length ? `On the roster (${last.facts.length} fact):` : "Not on the roster: <code>fact list --query</code> returns 0 facts. The app can answer “not tracked by the PMO” without asking a model."}</p>
-        ${last.facts.map((f) => `<div class="idx ok">${esc(f)}</div>`).join("")}
-        <div class="idx"><span class="tag">search</span>${esc(last.search.join(", ") || "nothing")}</div></div>` : ""}`;
+  function ask() {
+    const ready = !!S.world, dis = ready ? "" : "disabled";
+    const opts = Object.entries(S.data?.kinds || {}).map(([k, v]) => `<option value="${k}" ${k === S.tryAsks ? "selected" : ""}>${esc(v)}</option>`).join("");
+    return `<h1>Ask about any project, four ways</h1>
+      <p class="lead">Type any name. Beacon is not a PMO project, Fennel has no go-live date yet, Atlas has everything.</p>
+      <div class="card"><form class="ask-form" id="ask-form"><input id="ask-n" value="${esc(S.tryName)}" maxlength="40" aria-label="Project name" ${dis}><select id="ask-s" aria-label="Decision" ${dis}>${opts}</select><button class="btn primary" ${dis}>Ask</button></form>
+        <div class="chat" id="try-log" style="margin-top:14px">${S.tries.map((x) => `<div class="msg user"><span class="who">${esc(Cap(S.data.groups[x.group].label))} · right: ${esc(x.right)} · by code: ${x.code.facts} facts</span>${esc(x.say)}</div>
+          ${x.rows.map((r) => `<div class="msg bot ${r.said === "invented" ? "wrong" : ""}"><span class="who">${esc(letter(r.arm))} ${mark(r)}</span>${esc(r.reply)}</div>`).join("")}`).join("")
+          || (ready ? '<div class="empty">Nothing asked yet.</div>' : '<div class="empty">Run the demo first.</div>')}</div></div>`;
   }
 
   function bindStage() {
@@ -195,13 +165,15 @@
     });
     st.querySelector('[data-act="eye"]')?.addEventListener("click", (e) => { const i = $("#api-key"); i.type = i.type === "password" ? "text" : "password"; e.target.textContent = i.type === "password" ? "show" : "hide"; });
     st.querySelector('[data-act="run"]')?.addEventListener("click", () => runDemo());
-    st.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => { S.pick = b.dataset.pick; renderStage(); }));
-    st.querySelector('[data-act="project"]')?.addEventListener("click", async (e) => {
-      e.target.disabled = true; e.target.textContent = "Looking up…";
-      const r = await api("/api/project", { name: S.pick });
-      if (r) S.projects.push(r);
-      if (S.view === "project") renderStage();
-    });
+    st.querySelector("#ask-form")?.addEventListener("submit", (e) => { e.preventDefault(); tryOne($("#ask-n").value.trim(), $("#ask-s").value); });
+  }
+  async function tryOne(name, asks) {
+    if (!name) return;
+    S.tryName = name; S.tryAsks = asks;
+    const log = $("#try-log"); if (log) log.insertAdjacentHTML("afterbegin", `<span class="pill busy" id="sending"><span class="spinner"></span> asking about ${esc(name)} four ways…</span>`);
+    const r = await api("/api/ask", { name, asks });
+    if (r) S.tries.unshift(r);
+    if (S.view === "ask") renderStage();
   }
   async function api(path, body) {
     try { const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -216,14 +188,14 @@
     const busy = st.status === "running";
     ["#btn-run", "#btn-cleanup"].forEach((id) => ($(id).disabled = !st.connected || busy));
   }
-  function resetView() { S.memory = null; S.lookup = null; S.attached = null; S.asked = []; S.tallies = {}; S.summary = null; S.unavailable = null; }
+  function resetView() { S.memory = null; S.code = null; S.arms = noArms(); S.score = null; S.unavailable = null; S.summary = null; }
   async function runDemo() {
     banner(""); resetView(); S.stepStatus = { 1: "done" };
     S.follow = true; const r = await api("/api/run", {}); if (r) { S.st = r; setConn(); }
   }
   $("#btn-run").addEventListener("click", () => runDemo());
   $("#btn-cleanup").addEventListener("click", async () => {
-    if (!confirm("Delete the demo's boundaries, the three projects, the roster facts and its Library files?")) return;
+    if (!confirm("Delete the demo's two projects (and every fact in them) and their boundaries?")) return;
     banner(""); const r = await api("/api/cleanup", {}); if (r) { S.st = r; setConn(); }
   });
 
@@ -250,22 +222,21 @@
     else if (k === "connected") { S.st = d; S.stepStatus[1] = "done"; setConn(); }
     else if (k === "world") S.world = d;
     else if (k === "memory") S.memory = d;
-    else if (k === "lookup") S.lookup = d;
-    else if (k === "attached") S.attached = d;
-    else if (k === "asked") S.asked.push(d);
-    else if (k === "tally") S.tallies[d.arm] = d;
+    else if (k === "code") S.code = d;
+    else if (k === "arm") { if (S.arms[d.arm]) S.arms[d.arm] = d.rows; }
+    else if (k === "score") S.score = d;
     else if (k === "summary") S.summary = d;
     else if (k === "router_unavailable") S.unavailable = d.reason;
     else if (k === "done") {
       finishRunning("done"); term("dim", `── ${d.job} finished`); S.st.status = "done"; setConn();
-      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the boundaries, the three projects, the roster facts and the Library files are gone from your account.", true); }
-      else if (S.caughtUp) banner("Done. Try Project: is a name on the roster, and what does search return for it.", true);
+      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — both projects, their facts and their boundaries are gone from your account.", true); }
+      else if (S.caughtUp) banner("Done. Ask about any project, four ways, live.", true);
       if (S.caughtUp) refreshState();
     } else if (k === "error") { if (!d.job) return; finishRunning("error"); term("error", ev.text); if (S.caughtUp) banner(ev.text); S.st.status = "error"; setConn(); refreshState(); }
     if (S.caughtUp && !["cmd", "progress", "json", "text"].includes(k)) { renderSteps(); renderStage(); }
   }
   async function refreshState() { try { S.st = await (await fetch("/api/state")).json(); setConn(); } catch { /* ignore */ } }
-  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "memory", "lookup", "attached", "asked", "tally", "summary", "router_unavailable", "project", "done", "error"];
+  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "memory", "code", "arm", "score", "summary", "router_unavailable", "done", "error"];
   function subscribe() {
     const es = new EventSource(`/api/stream?since=${S.lastEvent}`);
     KINDS.forEach((kind) => es.addEventListener(kind, (e) => { if (e.data) onEvent(JSON.parse(e.data)); }));
@@ -288,7 +259,7 @@
     if (state.status !== "running") Object.keys(S.stepStatus).forEach((n) => { if (S.stepStatus[n] === "running") S.stepStatus[n] = "done"; });
     if (state.connected) S.stepStatus[1] = "done";
     S.follow = state.status === "running";
-    show(state.status === "running" ? S.view : S.summary ? "score" : "connect");
+    show(state.status === "running" ? S.view : S.score ? "score" : "connect");
     subscribe();
   })();
 })();
