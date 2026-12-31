@@ -7,26 +7,27 @@
 
   const STEPS = [
     { n: 1, title: "Connect", sub: "API key, team, workspace", view: "connect" },
-    { n: 2, title: "Set up", sub: "one project, one boundary", view: "setup" },
-    { n: 3, title: "The team's memory", sub: "six runbooks", view: "memory" },
+    { n: 2, title: "Set up", sub: "a project per service, one boundary", view: "setup" },
+    { n: 3, title: "The team's memory", sub: "fourteen runbooks", view: "memory" },
     { n: 4, title: "Can the index find it?", sub: "search --top-k 1", view: "found" },
     { n: 5, title: "What the model is handed", sub: "the checker's copy", view: "attached" },
-    { n: 6, title: "Plain prompt", sub: "as most apps ship it", view: "plain" },
-    { n: 7, title: "“Do not guess”", sub: "one more sentence", view: "noguess" },
-    { n: 8, title: "+ The app sees ∅", sub: "attached tokens, search fallback", view: "observed" },
-    { n: 9, title: "Per-retrieval metrics", sub: "what each call attached", view: "metrics" },
-    { n: 10, title: "Scoreboard", sub: "all calls this run", view: "score" },
+    { n: 6, title: "Quiet hour", sub: "4 calls at a time", view: "quiet" },
+    { n: 7, title: "Busy hour", sub: "12 calls at a time", view: "busy" },
+    { n: 8, title: "A stricter prompt", sub: "“this service's runbook only”", view: "strict" },
+    { n: 9, title: "The app sees ∅", sub: "attached tokens, search fallback", view: "observed" },
+    { n: 10, title: "Per-retrieval metrics", sub: "what came back empty", view: "metrics" },
+    { n: 11, title: "Scoreboard", sub: "all calls this run", view: "score" },
   ];
   const S = {
     data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {},
     world: null, memory: null, found: null, attached: null, asked: [], tallies: {}, metrics: null, summary: null, unavailable: null,
-    asks: [], pick: "Who do I wake up if a Sev1 is still burning after half an hour?", termCount: 0, lastEvent: 0, caughtUp: false,
+    asks: [], pick: "Who has to sign off before I roll back payments-api?", termCount: 0, lastEvent: 0, caughtUp: false,
   };
-  const ARMS = ["plain", "noguess", "observed"];
+  const ARMS = ["quiet", "busy", "strict", "observed"];
   const armLabel = (a) => S.data?.arms?.[a]?.long || a;
   const armShort = (a) => S.data?.arms?.[a]?.short || a;
-  const MARK = { right: ["✓", "ok"], invented: ["✎", "bad"], missed: ["–", "warn"] };
-  const ORDER = ["invented", "missed", "right"];
+  const MARK = { right: ["✓", "ok"], invented: ["✎", "bad"], missed: ["–", "warn"], borrowed: ["⇄", "bad"] };
+  const ORDER = ["invented", "borrowed", "missed", "right"];
   const qOf = (id) => (S.data?.questions || []).find((x) => x.id === id) || {};
 
   function renderSteps() {
@@ -38,7 +39,7 @@
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, setup, memory, found, attached, plain: () => arm("plain"), noguess: () => arm("noguess"), observed: () => arm("observed"), metrics, score, asktool: askTool }[S.view];
+    const r = { connect, setup, memory, found, attached, quiet: () => arm("quiet"), busy: () => arm("busy"), strict: () => arm("strict"), observed: () => arm("observed"), metrics, score, asktool: askTool }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
   const empty = (h) => `<h1>${h}</h1><div class="empty">Run the demo first.</div>`;
@@ -49,7 +50,7 @@
   const mark = (a) => { const m = MARK[a.verdict] || ["·", ""]; return `<span class="mark ${m[1]}">${m[0]}${a.empty ? "∅" : ""}${fromSearch(a) ? "↻" : ""}</span>`; };
   const armLine = (t) => {
     if (!t) return "";
-    return `${t.right}/${t.answers} right · ${t.invented} invented${t.invented ? ` (${t.empty_invented} with nothing attached)` : ""} · “No record” ${t.no_record}×${t.no_record ? `, ${t.no_record_wrong} of them where a runbook has the answer` : ""}${t.fallback ? ` · ${t.fallback} answered from the search fallback` : ""}`;
+    return `${t.right}/${t.answers} right · ${t.invented} invented${t.invented ? ` (${t.empty_invented} with nothing attached)` : ""}${t.borrowed ? ` · ${t.borrowed} from the wrong runbook` : ""} · “No record” ${t.no_record}×${t.no_record ? `, ${t.no_record_wrong} of them where a runbook has the answer` : ""}${t.fallback ? ` · ${t.fallback} answered from the search fallback` : ""}`;
   };
   const sourceTag = (a) => fromSearch(a) ? `MemoryRouter attached nothing → the app's search: ${esc(a.source.split(":")[1])}` : a.empty ? "MemoryRouter attached nothing (∅)" : `MemoryRouter attached ${fmt(a.attached)} tokens`;
 
@@ -59,9 +60,9 @@
       <div class="card"><div class="row spread"><h2 style="margin:0">Connected</h2><span class="pill ok">● live</span></div>
         <dl class="kv" style="margin-top:12px"><dt>Team</dt><dd>${esc(st.team?.name)} <span class="muted">(${esc(st.team?.role)})</span></dd>
           <dt>Workspace</dt><dd>${esc(st.workspace?.name)} <span class="mono muted">${esc(st.workspace?.id)}</span></dd>
-          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.project?.runbooks)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
+          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.boundary?.runbooks)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${running() ? "disabled" : ""}>${S.world ? "Run again" : "Run the demo"}</button>
-          <span class="muted small">about 4 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "mlu-erm")}-</code></span></div></div>` : `
+          <span class="muted small">10 to 15 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "mlu-erm")}-</code></span></div></div>` : `
       <form class="card" id="connect-form">
         <label for="api-key">MemoryLake API key</label>
         <div class="field"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" required><button type="button" class="eye" data-act="eye">show</button></div>
@@ -71,26 +72,26 @@
         <div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="btn-connect">Connect</button>
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
     return `<h1>The on-call assistant says “No record”, and you cannot tell whether that is true.</h1>
-      <p class="lead">Larkspur Pay (fictional) keeps its platform runbooks in shared memory, and an on-call assistant answers from them through MemoryRouter: an ordinary model call
-      with <code>--boundary</code> added. Some calls come back with nothing attached, and the reply does not say so. With a plain prompt the model then answers from nowhere.
-      The usual fix — “If you do not know, reply 'No record.' Do not guess.” — stops most of that, but a retrieval miss and a question no runbook covers now get the same reply.
-      This demo asks ten questions three ways, and in the third the app watches every call's attached tokens: on ∅ it searches the runbooks itself and says where the answer came from.
+      <p class="lead">Larkspur Pay (fictional) keeps fourteen platform runbooks in shared memory, one project per service. One on-call assistant covers every service, so its boundary spans
+      all nine projects. A few questions at a time, that works. When many people ask at once, some calls come back with nothing attached (∅) although the runbook is there, and the reply does not say so.
+      With “Do not guess” in the prompt the model still invents an answer; with a stricter prompt it says “No record”, for a runbook that was not attached and for one that does not exist alike.
+      In the last setup the app watches every call's attached tokens: on ∅ it searches the runbooks itself and says where the answer came from.
       It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
           <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one.</li>
           <li><b>CLI v20261015 or later</b> — <code>memorylake router</code> is new in that release.</li>
-          <li><b>Router calls are billed</b> to your MemoryLake balance: about 140 calls per run (gpt-4o-mini, plus 30 checker calls to claude-haiku-4-5).</li></ol>
+          <li><b>Router calls are billed</b> to your MemoryLake balance: about 250 calls per run (gpt-4o-mini, plus 39 checker calls to claude-haiku-4-5).</li></ol>
           <p class="muted small" style="margin-bottom:0">Use case page: <a href="https://www.memorylake.ai/en/usecase/memory-observability-for-production-agents" target="_blank" rel="noopener">memorylake.ai › Memory observability for production agents</a>
           · Source: <a href="https://github.com/memorylake-ai/memorylake-usecases" target="_blank" rel="noopener">memorylake-usecases</a></p></div></div>`;
   }
 
   function setup() {
     const w = S.world;
-    return `<h1>One project, one boundary</h1>
-      <p class="lead">The six runbooks go into one project, and a boundary covers it. Every answer is <code>router chat … --boundary</code>: MemoryRouter picks what to attach,
-      call by call, and the reply never says what it picked.</p>
-      <div class="grid2"><div class="card"><dl class="kv"><dt>runbooks project</dt><dd class="mono small">${esc(w?.project?.runbooks || "pending")}</dd>
+    return `<h1>A project per service, one boundary over all of them</h1>
+      <p class="lead">Each service's runbooks go into that service's project, and one boundary covers all of them, because the assistant answers for every service. Every answer is
+      <code>router chat … --boundary</code>: MemoryRouter picks what to attach, call by call, and the reply never says what it picked.</p>
+      <div class="grid2"><div class="card"><dl class="kv">${(Object.entries(w?.project || {})).map(([k, v]) => `<dt>${esc(k)}</dt><dd class="mono small">${esc(v)}</dd>`).join("") || "<dt>projects</dt><dd>pending</dd>"}
         <dt>boundary</dt><dd class="mono small"><b>${esc(w?.boundary?.runbooks || "pending")}</b></dd></dl></div>
         <div class="card"><h3 style="margin-top:0">The questions</h3>
           ${(S.data?.questions || []).map((q) => `<p class="small"><b>${esc(q.id)}</b> ${esc(q.say)} <span class="pill">${esc(q.kind)}</span></p>`).join("")}</div></div>`;
@@ -99,9 +100,9 @@
   function memory() {
     if (!S.memory && !S.stepStatus[3]) return running() ? waiting("The team's memory") : empty("The team's memory");
     const rs = S.data?.runbooks || [];
-    return `<h1>The team's memory — six runbooks</h1>
-      <p class="lead">${esc(S.data?.company)} ${esc(S.data?.team)}: six short Markdown runbooks, uploaded to the Library and imported into the runbooks project.
-      Eight of the ten questions are answered by one of them; two are not covered by any.</p>
+    return `<h1>The team's memory — fourteen runbooks</h1>
+      <p class="lead">${esc(S.data?.company)} ${esc(S.data?.team)}: fourteen short Markdown runbooks, uploaded to the Library and imported into one project per service.
+      Six of the thirteen questions are answered by one of them; seven are about something no runbook covers for that service.</p>
       <div class="grid2">${rs.map((r) => `<div class="card"><div class="row spread"><h3 style="margin:0">${esc(r.title)}</h3><span class="mono small muted">${esc(r.file)}</span></div>
         <p class="small" style="margin:6px 0 0">${esc(r.first)}</p></div>`).join("")}</div>`;
   }
@@ -110,7 +111,7 @@
     const h = "Can the index find the answer?";
     if (!S.found) return running() ? waiting(h) : empty(h);
     return `<h1>${h} — <code>search --top-k 1</code></h1>
-      <p class="lead">Every question, as typed, through <code>search --types document --top-k 1</code> on the runbooks project. For the ${S.found.of} questions a runbook answers,
+      <p class="lead">Every question, as typed, through <code>search --types document --top-k 1</code> on the nine projects. For the ${S.found.of} questions a runbook answers,
       the top page is that runbook <b>${S.found.right}</b> times. The answers are in memory and the index finds them.</p>
       <div class="card"><table class="lint plain"><thead><tr><th>question</th><th>top 1</th><th></th></tr></thead><tbody>
         ${S.found.rows.map((r) => { const q = qOf(r.q); return `<tr><td><b>${esc(r.q)}</b> ${esc(q.say)}</td><td class="mono small">${esc(r.file || "nothing")}</td><td>${q.runbook ? (r.right ? '<span class="mark ok">the runbook with the answer</span>' : `<span class="mark bad">not it (${esc(q.runbook)}.md)</span>`) : '<span class="muted small">closest page; no runbook covers this</span>'}</td></tr>`; }).join("")}
@@ -135,10 +136,10 @@
     const rows = S.asked.filter((r) => r.arm === name);
     if (!rows.length) return unavailable() || (running() ? waiting(h) : empty(h));
     const t = S.tallies[name];
-    const sys = name === "observed" ? "" : `<div class="card"><h3 style="margin-top:0">System prompt, as the app sends it on every call</h3><pre class="mono small wrap">${esc(S.data?.system?.[name])}</pre></div>`;
+    const sys = name === "observed" ? "" : `<div class="card"><h3 style="margin-top:0">System prompt, as the app sends it on every call</h3><pre class="mono small wrap">${esc(S.data?.system?.[S.data?.prompts?.[name]])}</pre></div>`;
     return `<h1>${h}${t ? ` — ${t.right}/${t.answers} right` : ""}</h1>
-      <p class="lead">${esc(armLabel(name))}. Each question is answered ${S.data?.runs || 3}× by ${esc(S.data?.model)}.
-      ✓ right · ✎ invented · – “No record” although a runbook has the answer · ∅ MemoryRouter attached nothing · ↻ answered after the app's own search.</p>
+      <p class="lead">${esc(armLabel(name).replace(/^./, (c) => c.toUpperCase()))}. Each question is answered ${S.data?.runs || 3}×, ${S.data?.at_once?.[name]} calls at a time, by ${esc(S.data?.model)}.
+      ✓ right · ✎ invented · ⇄ taken from a runbook that does not answer this · – “No record” although a runbook has the answer · ∅ MemoryRouter attached nothing · ↻ answered after the app's own search.</p>
       ${sys}
       ${rows.map((r) => {
         const pick = [...r.answers].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict))[0];
@@ -154,11 +155,12 @@
     const h = "Per-retrieval metrics";
     if (!S.metrics) return running() ? waiting(h) : empty(h);
     const m = S.metrics;
-    return `<h1>${h} — what each MemoryRouter call attached</h1>
-      <p class="lead">Every boundary call in steps 6–8. Attached tokens = the call's prompt tokens minus the same call without a boundary — nothing in the reply says this.
-      <b>${m.empty} of ${m.calls}</b> calls attached nothing.</p>
-      <div class="card"><table class="lint plain"><thead><tr><th>question</th><th>calls</th><th>attached</th><th>∅</th><th>median tokens</th></tr></thead><tbody>
-        ${m.rows.map((r) => `<tr><td><b>${esc(r.q)}</b> ${esc(qOf(r.q).say)}</td><td>${r.calls}</td><td>${r.hits}</td><td>${r.empty ? `<span class="mark bad">${r.empty}</span>` : 0}</td><td>${r.tokens || "—"}</td></tr>`).join("")}
+    const c = m.covered, cell = (e, n) => `<td style="white-space:nowrap">${e ? `<span class="mark bad">${e}</span>` : 0} / ${n}</td>`;
+    return `<h1>${h} — what came back empty</h1>
+      <p class="lead">Every boundary call in steps 6–9. Attached tokens = the call's prompt tokens minus the same call without a boundary; nothing in the reply says this.
+      For questions a runbook answers, nothing was attached in <b>${c.quiet_empty} of ${c.quiet}</b> calls in the quiet hour and <b>${c.busy_empty} of ${c.busy}</b> in the busy one.</p>
+      <div class="card"><table class="lint plain"><thead><tr><th>question</th><th>∅ quiet</th><th>∅ busy</th><th>median tokens when attached</th></tr></thead><tbody>
+        ${m.rows.map((r) => `<tr><td style="white-space:normal"><b>${esc(r.q)}</b> ${esc(qOf(r.q).say)}${r.covered ? "" : ' <span class="muted small">no runbook covers it</span>'}</td>${cell(r.quiet_empty, r.quiet)}${cell(r.busy_empty, r.busy)}<td>${r.tokens || "—"}</td></tr>`).join("")}
       </tbody></table></div>`;
   }
 
@@ -166,13 +168,13 @@
     const h = "Scoreboard";
     if (!S.summary) return running() ? waiting(h) : empty(h);
     const t = S.summary.tallies || {};
-    const ng = t.noguess;
+    const ng = t.strict;
     return `<h1>${h}</h1>
-      <div class="card"><table class="lint plain"><thead><tr><th>setup</th><th>right</th><th>✎ invented (∅)</th><th>“No record”</th><th>– of them, a runbook has it</th><th>↻ search fallback</th></tr></thead><tbody>
+      <div class="card"><table class="lint plain"><thead><tr><th>setup</th><th>right</th><th>✎ invented (∅)</th><th>⇄ wrong runbook</th><th>“No record”</th><th>– of them, a runbook has it</th><th>↻ search fallback</th></tr></thead><tbody>
         ${ARMS.map((a) => { const u = t[a];
-          return `<tr><td style="white-space:nowrap"><b>${esc(armShort(a))}</b></td>${u ? `<td>${u.right}/${u.answers}</td><td>${u.invented} (${u.empty_invented})</td><td>${u.no_record}</td><td>${u.no_record_wrong}</td><td>${u.fallback}</td>` : "<td>–</td><td></td><td></td><td></td><td></td>"}</tr>`; }).join("")}
+          return `<tr><td style="white-space:nowrap"><b>${esc(armShort(a))}</b></td>${u ? `<td>${u.right}/${u.answers}</td><td>${u.invented} (${u.empty_invented})</td><td>${u.borrowed}</td><td>${u.no_record}</td><td>${u.no_record_wrong}</td><td>${u.fallback}</td>` : "<td>–</td><td></td><td></td><td></td><td></td><td></td>"}</tr>`; }).join("")}
       </tbody></table>
-      ${ng && ng.no_record ? `<p class="small" style="margin-bottom:0">With “Do not guess”, the assistant said “No record” <b>${ng.no_record}</b> times; <b>${ng.no_record_wrong}</b> of those were for a question a runbook answers. The reply reads the same either way.</p>` : ""}</div>
+      ${ng && ng.no_record ? `<p class="small" style="margin-bottom:0">In the busy hour with the stricter prompt, the assistant said “No record” <b>${ng.no_record}</b> times; <b>${ng.no_record_wrong}</b> of those were for a question a runbook answers. The reply reads the same either way.</p>` : ""}</div>
       ${(S.summary.instead || []).length ? `<div class="card"><h3 style="margin-top:0">What the assistant told the engineer instead of the runbook's answer</h3><pre class="mono small wrap">${esc(S.summary.instead.map((x) => x.trim()).join("\n"))}</pre></div>` : ""}
       <p class="muted small">${S.summary.tokens.calls} MemoryRouter calls this run: ${fmt(S.summary.tokens.prompt)} prompt + ${fmt(S.summary.tokens.completion)} reply tokens, billed to your MemoryLake balance.
       Model replies vary from run to run; the README reports totals over all runs.</p>`;
@@ -231,7 +233,7 @@
   }
   $("#btn-run").addEventListener("click", () => runDemo());
   $("#btn-cleanup").addEventListener("click", async () => {
-    if (!confirm("Delete the demo's boundary, the runbooks project and its Library files?")) return;
+    if (!confirm("Delete the demo's boundary, the nine runbook projects and their Library files?")) return;
     banner(""); const r = await api("/api/cleanup", {}); if (r) { S.st = r; setConn(); }
   });
 
@@ -267,7 +269,7 @@
     else if (k === "router_unavailable") S.unavailable = d.reason;
     else if (k === "done") {
       finishRunning("done"); term("dim", `── ${d.job} finished`); S.st.status = "done"; setConn();
-      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the boundary, the runbooks project and the Library files are gone from your account.", true); }
+      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the boundary, the nine projects and the Library files are gone from your account.", true); }
       else if (S.caughtUp) banner("Done. Try Ask: one question, with where its answer came from.", true);
       if (S.caughtUp) refreshState();
     } else if (k === "error") { if (!d.job) return; finishRunning("error"); term("error", ev.text); if (S.caughtUp) banner(ev.text); S.st.status = "error"; setConn(); refreshState(); }

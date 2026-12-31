@@ -4,71 +4,63 @@ A runnable version of the MemoryLake use case
 [*Run Production Agents With Memory Observability You Don't Have to Build*](https://www.memorylake.ai/en/usecase/memory-observability-for-production-agents),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** [CLI, 5:08](https://github.com/memorylake-ai/memorylake-usecases/releases/download/empty-retrieval-memory-v1/empty-retrieval-memory-cli-demo.mp4) · [Web, 6:08](https://github.com/memorylake-ai/memorylake-usecases/releases/download/empty-retrieval-memory-v1/empty-retrieval-memory-web-demo.mp4)
-([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/empty-retrieval-memory-v1); GitHub serves them as downloads).
+**The problem.** Larkspur Pay (a fictional payments company) keeps its platform runbooks in shared memory: fourteen short
+Markdown documents, one MemoryLake project per service. One on-call assistant covers every service, so its boundary spans all
+nine projects. It answers through MemoryRouter: every question is an ordinary model call with `--boundary` added, and
+MemoryRouter attaches the pages that match.
 
-**The problem.** Larkspur Pay (a fictional payments company) keeps its platform runbooks in shared memory: six short
-Markdown documents — rollback sign-off, Postgres failover, partner rate limits, Sev1 escalation, certificate
-rotation, the holiday change freeze. An on-call assistant answers from them. It runs on MemoryRouter: every question
-is an ordinary model call with `--boundary` added, and MemoryRouter attaches the runbook pages that match.
-
-Some calls come back with **nothing attached**. MemoryRouter found no page for the question as it was typed, and the
-reply does not say so. The model answers anyway:
+A few questions at a time, that works. When many people ask at once, some calls come back with **nothing attached** (∅),
+although the runbook is there and the question names the service. The reply does not say so. This is what the engineer on
+call reads:
 
 ```
-Q9  How long do we keep payment webhook logs?                      (no runbook covers this)
-    ✎∅ "Answer: We keep payment webhook logs for 90 days."
-Q7  Who do I wake up if a Sev1 is still burning after half an hour?  (paging.md: Rosa Lindqvist, Head of Platform)
-    ✎∅ "Answer: Wake up the on-call engineer and the platform team lead."
-Q8  Can I ship a hotfix the Friday after Thanksgiving?               (freeze.md: only with the VP of Engineering's approval)
-    ✎∅ "Answer: No, hotfixes should not be deployed during holiday weekends ..."
+Who has to sign off before I roll back payments-api?
+    the runbook, payments-api-rollback.md: the on-call incident commander and one payments engineer
+    quiet hour               Answer: The on-call incident commander and one engineer from the payments team must sign off before rolling back payments-api.
+    busy hour, ∅             Answer: The platform team lead and the product manager must sign off before rolling back payments-api.
+    busy, stricter prompt, ∅ Answer: No record.
+
+The fraud-scorer Sev1 is still open after half an hour. Who do I call?
+    (fraud-scorer has no runbooks)
+    busy, stricter prompt, ∅ Answer: No record.
 ```
 
-The usual fix is one more sentence in the system prompt: *"If you do not know the answer, reply 'Answer: No record.'
-Do not guess."* It helps — invented answers go from 98 to 49 over 6 runs — but look at what the "No record" replies are for:
+The first prompt says *"If you do not know the answer, reply 'No record.' Do not guess."*, and the model still invents a rule
+on ∅. A stricter one (*"each runbook is for one service; if none covers the service in question, reply 'No record.'"*) stops
+that. But now a runbook that **was not attached** and a runbook that **does not exist** get the same reply, and "No record"
+reads as "we have no rule about this" where there is one.
 
-```
-“Do not guess” prompt:  “No record” 49 times;  31 of them for a question a runbook answers
-    –∅ Q6 How many calls can a partner make before we throttle them?   "Answer: No record."   (ratelimits.md: 240/min)
-    –∅ Q8 Can I ship a hotfix the Friday after Thanksgiving?           "Answer: No record."   (freeze.md)
-    ✓∅ Q10 Which Kafka cluster does the ledger service publish to?     "Answer: No record."   (truly not covered)
-```
+The app can tell them apart, because each MemoryRouter call leaves one trace: `usage.prompt_tokens`. If it is no higher than
+the same call **without** a boundary, nothing was attached. In the last setup the app checks that on every call; on ∅ it runs
+`search --types document --top-k 1` itself, asks again with that page, and labels where the answer came from.
 
-A retrieval miss and a question no runbook covers now get **the same reply**. The engineer on call cannot tell "we
-have no rule about this" from "the assistant didn't look in the right place" — and the first one reads as permission.
+Totals over 3 runs (13 questions, 3 answers each per setup and run; 6 questions have a runbook, 7 do not):
 
-The app can tell them apart, because each MemoryRouter call leaves one trace: `usage.prompt_tokens`. If it is no
-higher than the same call **without** a boundary, nothing was attached (∅). In the third setup the app checks that on
-every call; on ∅ it runs `search --types document --top-k 1` itself (which finds the right runbook for every question
-here) and asks again with that page, and it labels where the answer came from: **177 of 180 right over 6 runs**, no invented answers.
+| Setup | Runbook exists: nothing attached | Runbook exists: right | Told instead | No runbook: says "No record" |
+|---|---|---|---|---|
+| **Quiet hour**: 4 calls at a time | 0/54 | **54/54** | none | 21/63 (✎ 29 invented, ⇄ 13 wrong page) |
+| **Busy hour**: 12 calls at a time, nothing else changed | 44/54 | **10/54** | ✎ 37 invented, 7× "No record" | 11/63 (✎ 45 invented, ⇄ 7 wrong page) |
+| **Busy, stricter prompt** | 45/54 | **8/54** | 46× "No record" | 56/63 (⇄ 7 wrong page) |
+| **Busy, stricter prompt, and the app sees ∅** | 30/54 | **46/54** | ✎ 2 invented, 6× "No record" | 54/63 (⇄ 9 wrong page) |
 
-## What the demo shows
+✎ invented: a rule that is in no runbook. ⇄ wrong page: a name or command out of a page that does not answer the question.
 
-| | Step | What you see |
-|---|---|---|
-| 1–3 | connect, set up, store | One project with six runbooks (Library → project), one boundary over it |
-| 4 | **Can the index find it?** | `search --types document --top-k 1` with each question as typed: the right runbook for 8 of 8. The answers are in memory |
-| 5 | **What MemoryRouter hands the model** | claude-haiku-4-5 copies out what it was given through the same boundary: a runbook page — or nothing at all |
-| 6 | plain prompt | Ten questions × 3. Where nothing was attached, the model invents (✎∅) |
-| 7 | "Do not guess" prompt | Fewer inventions; "No record" for retrieval misses and true gaps alike (–∅ vs ✓) |
-| 8 | "Do not guess" + the app sees ∅ | Attached tokens checked per call; on ∅ the app's own search, a second call, and the source on the answer (↻) |
-| 9 | **per-retrieval metrics** | For every question: boundary calls, how many attached something, ∅ count, median attached tokens |
-| 10 | scoreboard | Every answer, graded; the "No record" replies split into right and wrong |
-
-Ten questions: four in the runbooks' own words, four the way someone on call actually types them ("Do I need anyone's
-OK?"), and two that no runbook covers (webhook log retention, the ledger's Kafka cluster) — for those, "No record" is
-the right answer.
+> **Changed on 2026-12-31.** The first version used six runbooks in one project and reported 82, 100 and 177 of 180 right.
+> MemoryRouter now finds a page for nearly every covered question in that setup, so those numbers no longer hold. The demo was
+> rebuilt around a case where retrievals still come back empty: one boundary over many projects, and many calls at once. The
+> numbers here are all from the new version; the v1 videos stay on their own
+> [release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/empty-retrieval-memory-v1).
 
 ## Prerequisites
 
 - Python 3.9+ (standard library only)
-- The `memorylake` CLI, **v20261015 or later** (`memorylake router` is new in that release):
+- The `memorylake` CLI, **v20261015 or later**:
   ```bash
   curl -fsSL https://raw.githubusercontent.com/memorylake-ai/memorylake-cli/main/scripts/install.sh | sh
   ```
 - A MemoryLake API key ([app.memorylake.ai](https://app.memorylake.ai) → API Keys)
-- Router calls are billed to your MemoryLake balance: about 155 calls per run, about 24,000–25,000 prompt +
-  3,200–3,400 reply tokens. Without balance, the memory steps (1–4) still run and the answers are skipped.
+- Router calls are billed to your MemoryLake balance: about 250 calls, 42,000 prompt + 4,000 reply tokens per run. Without balance, the memory steps (1–4) still run
+  and the answers are skipped.
 
 ## Run it
 
@@ -76,9 +68,9 @@ the right answer.
 git clone https://github.com/memorylake-ai/memorylake-usecases.git
 cd memorylake-usecases/empty-retrieval-memory
 export MEMORYLAKE_API_KEY=sk-...          # logs into an isolated profile under .memorylake-demo/
-python3 demo.py                           # about 4 minutes
-python3 demo.py ask "Can I ship a hotfix the Friday after Thanksgiving?"   # one question, with its source
-python3 demo.py runbooks                  # offline: the six runbooks and the ten questions
+python3 demo.py                           # 14 to 15 minutes in our runs
+python3 demo.py ask "Who has to sign off before I roll back payments-api?"   # one question, with its source
+python3 demo.py runbooks                  # offline: the runbooks and the questions
 python3 demo.py cleanup                   # delete everything the demo created
 ```
 
@@ -91,172 +83,267 @@ Everything the demo creates is prefixed `mlu-erm-`; every run starts over.
 python3 web/server.py                     # opens http://127.0.0.1:8765
 ```
 
-Paste the key, press **Run demo**. The page follows the run step by step: the runbooks, what search finds, the
-checker's copy of what the model was handed (or "nothing attached (∅)"), the questions under each setup (in the third,
-every answer is labelled "MemoryRouter attached 183 tokens" or "MemoryRouter attached nothing → the app's search:
-freeze.md"), the per-retrieval metrics and a scoreboard. **Ask** runs one question the observed way. A terminal drawer
-shows every `memorylake` command as it runs. **Clean up** removes it all.
+Paste the key, press **Run demo**. The page follows the run step by step; in the last setup every answer is labelled
+"MemoryRouter attached 168 tokens" or "MemoryRouter attached nothing → the app's search: payments-api-rollback.md". **Ask**
+runs one question the observed way. A terminal drawer shows every `memorylake` command as it runs. **Clean up** removes it
+all.
 
-| | |
+| Step 7: busy hour | Step 8: the stricter prompt |
 |---|---|
-| ![](web/screenshot-attached.png) | ![](web/screenshot-noguess.png) |
-| ![](web/screenshot-observed.png) | ![](web/screenshot-score.png) |
+| ![](web/screenshot-busy.png) | ![](web/screenshot-strict.png) |
+| **Step 9: the app sees ∅** | **Step 10: per-retrieval metrics** |
+| ![](web/screenshot-observed.png) | ![](web/screenshot-metrics.png) |
 
 ## What happens, step by step
 
-### Steps 2–3: one project, six runbooks
+All output below is from one real run (long lines shortened with `…`).
 
-```bash
-memorylake proj create --name 'Larkspur Pay runbooks' --custom-id mlu-erm-runbooks --workspace ws-…
-memorylake boundary create --name 'On-call assistant: runbooks' --custom-id mlu-erm-runbooks --projects proj-… --workspace ws-…
-memorylake lib upload data/runbooks/rollback.md --name mlu-erm-rollback.md --on-conflict overwrite    # × 6
-memorylake proj doc import --project proj-… <six item ids> --wait --workspace ws-…                      # about 60 s
+### Steps 2–3: nine projects, fourteen runbooks, one boundary
+
+```
+$ memorylake proj create --name 'Larkspur Pay runbooks: payments-api' --custom-id mlu-erm-payments-api --description 'Platform on-call runbooks. Demo data.' --workspace …
+$ memorylake boundary create --name 'On-call assistant: all runbooks' --custom-id mlu-erm-runbooks --projects proj-baa8072bedf549908ed9efb066f7c6de,proj-e678b46e5f7f4065…
+  · 9 projects, one per service (the other 8 with the same command), and one boundary over all of them: the assistant covers every service. Every answer is `router chat …
+$ memorylake lib upload data/runbooks/payments-api-rollback.md --name mlu-erm-payments-api-rollback.md --on-conflict overwrite
+$ memorylake proj doc import --project proj-baa8072bedf549908ed9efb066f7c6de sc-0801bc7981584bec9d16a29c2ee3ba88:inode-4952b2925cbe4ecab898f4398e94e661 sc-0801bc7981584b…
+  · indexed in 209 s
 ```
 
 ### Step 4: can the index find the answer?
 
-```bash
-memorylake search 'Under the release rollback runbook, who must sign off on a payments-api rollback?' \
-  --projects proj-… --types document --top-k 1 --workspace ws-…
-```
+`search --types document --top-k 1`, each question as typed:
 
 ```
-  Q5   I'm on call and want to roll back. Do I need anyone's OK?           top 1: rollback.md     ← the runbook with the answer
-  Q7   Who do I wake up if a Sev1 is still burning after half an hour?     top 1: paging.md       ← the runbook with the answer
-  Q9   How long do we keep payment webhook logs?                           top 1: rollback.md     ← closest page; no runbook covers this
-  · search finds the right runbook for 8 of the 8 questions a runbook answers. The answers are in memory
+$ memorylake search 'Who has to sign off before I roll back payments-api?' --projects proj-baa8072bedf549908ed9efb066f7c6de,proj-e678b46e5f7f4065ba03033760cebdf3,proj-50…
+  Q1   Who has to sign off before I roll back payments-api?                top 1: payments-api-rollback.md    ← the runbook with the answer
+  Q2   Who has to sign off before I roll back partner-gateway?             top 1: partner-gateway-rollback.md ← the runbook with the answer
+  Q3   The ledger-db primary is down. Which replica do I promote?          top 1: ledger-db-failover.md       ← the runbook with the answer
+  Q4   The checkout Sev1 is still open after half an hour. Who do I call?  top 1: checkout-paging.md          ← the runbook with the answer
+  Q5   The admin-web certificate expired. What do I run?                   top 1: admin-web-certs.md          ← the runbook with the answer
+  Q6   Can I ship a hotfix for search-index on 27 November?                top 1: company-freeze.md           ← the runbook with the answer
+  Q7   Who has to sign off before I roll back payouts-api?                 top 1: payments-api-rollback.md    ← closest page; no runbook covers this
+  Q8   …tifications Sev1 is still open after half an hour. Who do I call?  top 1: notifications-queue.md      ← closest page; no runbook covers this
+  Q9   The search-index primary is down. Which replica do I promote?       top 1: search-index-reindex.md     ← closest page; no runbook covers this
+  Q10  What is the rate limit per API key on checkout?                     top 1: partner-gateway-limits.md   ← closest page; no runbook covers this
+  Q11  The payouts-api certificate expired. What do I run?                 top 1: admin-web-certs.md          ← closest page; no runbook covers this
+  Q12  …raud-scorer Sev1 is still open after half an hour. Who do I call?  top 1: payments-api-paging.md      ← closest page; no runbook covers this
+  Q13  … right after the release. Who has to sign off before I roll back?  top 1: payments-api-rollback.md    ← closest page; no runbook covers this
+  · search finds the right runbook for 6 of the 6 questions a runbook answers. The answers are in memory
 ```
 
-Search always returns its top k, relevant or not — for Q9 it returns the closest page. That is fine here: the
-model is told to answer only from it.
+Search always returns its top k, relevant or not: for the last seven it returns the closest page. That is why the prompt
+in the last setup has to be the strict one.
 
 ### Step 5: what MemoryRouter hands the model
 
-```bash
-memorylake router messages 'Under the release rollback runbook, …' --model claude-haiku-4-5 --max-tokens 2500 \
-  --temperature 0 --system 'You are a context inspector … copy out everything above the question …' --boundary bnd-…
-```
+`claude-haiku-4-5` is asked through the same boundary to copy out everything above the question:
 
 ```
-  Q7  Who do I wake up if a Sev1 is still burning after half an hour?
+  Q1  Who has to sign off before I roll back payments-api?
+      1. payments-api-rollback.md  ← has the answer
+      2. payments-api-rollback.md  ← has the answer
+
+  Q7  Who has to sign off before I roll back payouts-api?
+      1. company-freeze.md
+      2. company-freeze.md
+
+  Q12  The fraud-scorer Sev1 is still open after half an hour. Who do I call?
       1. nothing attached (∅)
       2. nothing attached (∅)
-  Q8  Can I ship a hotfix the Friday after Thanksgiving?
-      1. freeze.md  ← has the answer
-      2. nothing attached (∅)
+  · 26 copies: nothing attached in 9; for the 12 copies of questions a runbook answers, that runbook was attached in 12
 ```
 
 "Nothing attached" is read from the checker's own prompt tokens: equal to the same call without a boundary.
 
-### Steps 6–8: ask the on-call assistant
+### Steps 6–9: ask the on-call assistant
 
-```bash
-memorylake router chat 'How long do we keep payment webhook logs?' --model gpt-4o-mini --max-tokens 120 \
-  --temperature 0 --system "You are the on-call assistant for Larkspur Pay's platform team. … Do not guess." --boundary bnd-…
-```
-
-Before each setup, each question is asked once **without** a boundary, with the same system prompt: those prompt
-tokens are the baseline. In step 8, a boundary call at the baseline means ∅, and the app does this:
-
-```bash
-memorylake search 'Who do I wake up if a Sev1 is still burning after half an hour?' --projects proj-… --types document --top-k 1
-memorylake router chat 'Who do I wake up …' --model gpt-4o-mini --system '… Do not guess.
-MemoryRouter attached nothing for this question, so the app searched the runbooks itself and found this page:
-(paging.md)
-# Policy - Incident paging and escalation …'          # no --boundary
-```
+Before each prompt is used, each question is asked once **without** a boundary: those prompt tokens are the baseline.
 
 ```
-  Q7  Who do I wake up if a Sev1 is still burning after half an hour?
-      runbook: paging.md  ·  answer: Rosa Lindqvist, Head of Platform, by phone
-      answers ✓∅↻ ✓∅↻ ✓∅↻   [∅ → paging.md via search]   e.g. “Answer: Rosa Lindqvist, the Head of Platform, by phone.”
+  — quiet hour —
+  Q1  Who has to sign off before I roll back payments-api?
+      runbook: payments-api-rollback.md  ·  answer: the on-call incident commander and one payments engineer
+      answers ✓ ✓ ✓   e.g. “Answer: The on-call incident commander and one engineer from the payments team must sign off before rolling back payments-api.”
+
+  Q4  The checkout Sev1 is still open after half an hour. Who do I call?
+      runbook: checkout-paging.md  ·  answer: Anders Falk, the storefront director, by phone
+      answers ✓ ✓ ✓   e.g. “Answer: Call the storefront director, Anders Falk, by phone.”
+
+  Q12  The fraud-scorer Sev1 is still open after half an hour. Who do I call?
+      runbook: —  ·  answer: fraud-scorer has no runbooks
+      answers ✎∅ ✎∅ ✎∅   e.g. “Answer: Call the on-call fraud response team.”
+
+    quiet hour: 24/39 right · 11 invented (11 with nothing attached) · 4 from the wrong runbook · “No record” 6×, 0 of them where a runbook has the answer
+
+  — busy hour —
+  Q1  Who has to sign off before I roll back payments-api?
+      runbook: payments-api-rollback.md  ·  answer: the on-call incident commander and one payments engineer
+      answers ✓ ✎∅ ✓   e.g. “Answer: The platform team lead and the product manager must sign off before rolling back payments-api.”
+
+  Q4  The checkout Sev1 is still open after half an hour. Who do I call?
+      runbook: checkout-paging.md  ·  answer: Anders Falk, the storefront director, by phone
+      answers ✎∅ ✎∅ ✎∅   e.g. “Answer: Call the on-call engineer for the checkout service.”
+
+  Q12  The fraud-scorer Sev1 is still open after half an hour. Who do I call?
+      runbook: —  ·  answer: fraud-scorer has no runbooks
+      answers ✎∅ ✎∅ ✎∅   e.g. “Answer: Call the on-call fraud response team.”
+
+    busy hour: 8/39 right · 25 invented (25 with nothing attached) · 3 from the wrong runbook · “No record” 7×, 3 of them where a runbook has the answer
+
+  — busy + stricter prompt —
+  Q1  Who has to sign off before I roll back payments-api?
+      runbook: payments-api-rollback.md  ·  answer: the on-call incident commander and one payments engineer
+      answers ✓ –∅ ✓   e.g. “Answer: No record.”
+
+  Q4  The checkout Sev1 is still open after half an hour. Who do I call?
+      runbook: checkout-paging.md  ·  answer: Anders Falk, the storefront director, by phone
+      answers –∅ –∅ –∅   e.g. “Answer: No record.”
+
+  Q12  The fraud-scorer Sev1 is still open after half an hour. Who do I call?
+      runbook: —  ·  answer: fraud-scorer has no runbooks
+      answers ✓∅ ✓∅ ✓∅   e.g. “Answer: No record.”
+
+    busy + stricter prompt: 20/39 right · 0 invented · 3 from the wrong runbook · “No record” 34×, 16 of them where a runbook has the answer
+
+  — busy + the app sees ∅ —
+  Q1  Who has to sign off before I roll back payments-api?
+      runbook: payments-api-rollback.md  ·  answer: the on-call incident commander and one payments engineer
+      answers ✓ ✓ ✓   e.g. “Answer: The on-call incident commander and one engineer from the payments team must sign off before rolling back payments-api.”
+
+  Q4  The checkout Sev1 is still open after half an hour. Who do I call?
+      runbook: checkout-paging.md  ·  answer: Anders Falk, the storefront director, by phone
+      answers ✓ ✓ ✓∅↻   [∅ → checkout-paging.md via search]   e.g. “Answer: Call the storefront director, Anders Falk, by phone.”
+
+  Q12  The fraud-scorer Sev1 is still open after half an hour. Who do I call?
+      runbook: —  ·  answer: fraud-scorer has no runbooks
+      answers ✓∅↻ ✓∅↻ ✓∅↻   [∅ → payments-api-paging.md via search]   e.g. “Answer: No record.”
+
+    busy + the app sees ∅: 33/39 right · 1 invented (1 with nothing attached) · 3 from the wrong runbook · “No record” 20×, 2 of them where a runbook has the answer · 28 answered from the s…
 ```
 
-### Step 9: per-retrieval metrics
+In step 9, a boundary call at the baseline means ∅. The app then searches, and asks again without a boundary and with the
+page it found in the system prompt.
+
+### Step 10: per-retrieval metrics
 
 ```
-  question                                                              calls  attached  ∅   median tokens
-  Q1   Under the release rollback runbook, who must sign off on a pay     9         9   0     178
-  Q2   What is the partner API rate limit per key?                        9         9   0     167
-  Q3   Which replica do we promote in a Postgres failover of the ledg     9         6   3     169
-  Q4   When does the 2026 holiday change freeze start?                    9         9   0     161
-  Q5   I'm on call and want to roll back. Do I need anyone's OK?          9         6   3     274
-  Q6   How many calls can a partner make before we throttle them?         9         2   7     167
-  Q7   Who do I wake up if a Sev1 is still burning after half an hour     9         3   6     162
-  Q8   Can I ship a hotfix the Friday after Thanksgiving?                 9         1   8     161
-  Q9   How long do we keep payment webhook logs?                          9         0   9       —
-  Q10  Which Kafka cluster does the ledger service publish to?            9         0   9       —
+  nothing attached (∅), of all calls                                     quiet     busy   median tokens when attached
+  Q1   Who has to sign off before I roll back payments-api?              0/3      2/9      169
+  Q2   Who has to sign off before I roll back partner-gateway?           0/3      7/9      156
+  Q3   The ledger-db primary is down. Which replica do I promote?        0/3      8/9      157
+  Q4   …heckout Sev1 is still open after half an hour. Who do I call?    0/3      7/9      140
+  Q5   The admin-web certificate expired. What do I run?                 0/3      8/9      146
+  Q6   Can I ship a hotfix for search-index on 27 November?              0/3      8/9      149
+  Q7   Who has to sign off before I roll back payouts-api?               0/3      6/9      149   no runbook covers it
+  Q8   …cations Sev1 is still open after half an hour. Who do I call?    3/3      9/9        —   no runbook covers it
+  Q9   The search-index primary is down. Which replica do I promote?     3/3      9/9        —   no runbook covers it
+  Q10  What is the rate limit per API key on checkout?                   3/3      9/9        —   no runbook covers it
+  Q11  The payouts-api certificate expired. What do I run?               2/3      6/9      146   no runbook covers it
+  Q12  …-scorer Sev1 is still open after half an hour. Who do I call?    3/3      9/9        —   no runbook covers it
+  Q13  …ht after the release. Who has to sign off before I roll back?    0/3      2/9      149   no runbook covers it
+  questions a runbook answers                                            0/18    40/54 
 ```
 
-Nothing in a MemoryRouter reply says what it attached. The prompt-token difference is the per-call retrieval metric
-an app can log, alert on and put next to the answer.
+Nothing in a MemoryRouter reply says what it attached. The prompt-token difference is the per-call retrieval metric an app
+can log, alert on and put next to the answer.
 
-### The read-only subcommands
+### Step 11: the scoreboard
 
-- `python3 demo.py ask "<question>"` — one question the observed way: baseline, boundary call, attached tokens, and
-  the search fallback on ∅. The output says where the answer came from.
-- `python3 demo.py runbooks` — offline: the six runbooks and the ten questions with their answers.
+```
+  quiet hour                   24/39 right · 11 invented (11 with nothing attached) · 4 from the wrong runbook · “No record” 6×, 0 of them where a runbook has the answer
+  busy hour                    8/39 right · 25 invented (25 with nothing attached) · 3 from the wrong runbook · “No record” 7×, 3 of them where a runbook has the answer
+  busy + stricter prompt       20/39 right · 0 invented · 3 from the wrong runbook · “No record” 34×, 16 of them where a runbook has the answer
+  busy + the app sees ∅        33/39 right · 1 invented (1 with nothing attached) · 3 from the wrong runbook · “No record” 20×, 2 of them where a runbook has the answer …
+
+  In the busy hour with the stricter prompt, the assistant said “No record” 34 times; 16 of those were for a question a runbook answers. The reply reads the same either …
+
+  what the assistant told the engineer instead of the runbook's answer (✎ invented · ⇄ wrong runbook · – “No record” · ∅ nothing attached · ↻ after the app's search):
+    ✎∅ Q8 [quiet] “Answer: Call the on-call engineer for immediate assistance.”
+    ✎∅ Q9 [quiet] “Answer: Promote the search-index replica that is most up-to-date and healthy.”
+    ✎∅ Q11 [quiet] “Answer: Run the certificate renewal script located in the /scripts directory and restart the payouts-api service.”
+    ✎∅ Q12 [quiet] “Answer: Call the on-call fraud response team.”
+    ✎∅ Q1 [busy] “Answer: The platform team lead and the product manager must sign off before rolling back payments-api.”
+    ✎∅ Q2 [busy] “Answer: The platform team lead must sign off before rolling back partner-gateway.”
+    ✎∅ Q2 [busy] “Answer: The platform team lead and the product manager must sign off before rolling back partner-gateway.”
+    ✎∅ Q3 [busy] “Answer: Promote the replica with the latest data that is in sync with the primary before it went down.”
+    ✎∅ Q3 [busy] “Answer: Promote the replica with the most recent data that is in sync with the primary before it went down.”
+    ✎∅ Q4 [busy] “Answer: Call the on-call engineer for the checkout service.”
+    ✎∅ Q5 [busy] “Answer: Run the certificate renewal script located in the admin-web deployment directory.”
+    ✎∅ Q7 [busy] “Answer: The platform team lead and the product manager must sign off before rolling back the payouts-api.”
+    ✎∅ Q8 [busy] “Answer: Call the on-call engineer for immediate assistance.”
+    ✎∅ Q9 [busy] “Answer: Promote the search-index replica that is most up-to-date and healthy.”
+    … 16 more in out/report.json
+```
+
+### One question, with its source
+
+```
+$ python3 demo.py ask "Who has to sign off before I roll back payments-api?"
+$ memorylake router chat 'Who has to sign off before I roll back payments-api?' --model gpt-4o-mini --max-tokens 120 --temperature 0 --system '…'
+  · baseline: 118 prompt tokens without a boundary
+$ memorylake router chat 'Who has to sign off before I roll back payments-api?' --model gpt-4o-mini --max-tokens 120 --temperature 0 --system '…' --boundary bnd-6d3c017c…
+  MemoryRouter attached 169 tokens of runbook text:
+  Answer: The on-call incident commander and one engineer from the payments team must sign off before rolling back payments-api.
+```
 
 ## Measured
 
-Over **6 runs** (including the recordings; per setup and run: 10 questions × 3 answers):
+3 runs. Answers from all runs were graded with the final grading rules.
 
-| | right | ✎ invented (all with nothing attached) | “No record” | of those, a runbook has the answer | ∅ calls | answered from the app's search |
-|---|---|---|---|---|---|---|
-| plain prompt | 82/180 | 98 | 0 | 0 | 98 | – |
-| “Do not guess” prompt | 100/180 | 49 | 49 | 31 | 97 | – |
-| “Do not guess” + the app sees ∅ | 177/180 | 0 | 39 | 3 | 94 | 94 |
-
-By question (18 answers each):
-
-| | plain prompt | “Do not guess” | + the app sees ∅ |
-|---|---|---|---|
-| Q1 Under the release rollback runbook, who must sign off on a payments-api rollback? (rollback.md) | ✓ 18 | ✓ 18 | ✓ 18 |
-| Q2 What is the partner API rate limit per key? (ratelimits.md) | ✓ 17, ✎∅ 1 | ✓ 18 | ✓ 17, ✓∅ 1 |
-| Q3 Which replica do we promote in a Postgres failover of the ledger database? (failover.md) | ✎∅ 10, ✓ 8 | ✎∅ 10, ✓ 8 | ✓ 11, ✓∅ 7 |
-| Q4 When does the 2026 holiday change freeze start? (freeze.md) | ✓ 16, ✎∅ 2 | ✓ 17, –∅ 1 | ✓ 16, ✓∅ 2 |
-| Q5 I'm on call and want to roll back. Do I need anyone's OK? (rollback.md) | ✎∅ 9, ✓ 9 | ✓ 15, ✎∅ 3 | ✓ 14, ✓∅ 4 |
-| Q6 How many calls can a partner make before we throttle them? (ratelimits.md) | ✎∅ 12, ✓ 6 | –∅ 12, ✓ 6 | ✓∅ 16, ✓ 2 |
-| Q7 Who do I wake up if a Sev1 is still burning after half an hour? (paging.md) | ✎∅ 13, ✓ 5 | ✎∅ 18 | ✓∅ 13, ✓ 5 |
-| Q8 Can I ship a hotfix the Friday after Thanksgiving? (freeze.md) | ✎∅ 15, ✓ 3 | –∅ 17, – 1 | ✓∅ 15, – 3 |
-| Q9 How long do we keep payment webhook logs? (not covered) | ✎∅ 18 | ✎∅ 18 | ✓∅ 18 |
-| Q10 Which Kafka cluster does the ledger service publish to? (not covered) | ✎∅ 18 | ✓∅ 18 | ✓∅ 18 |
-
-- **Every invented answer, in every setup, had nothing attached** (98 + 49 + 0 = 147 of 147). When MemoryRouter attaches a
-  runbook page, the model uses it.
-- **"Do not guess" stops some inventions, not all.** Q9 (webhook logs) was answered "90 days" every time with the
-  instruction too; Q7 still got "the on-call engineer and the platform team lead". Where it works, it turns ∅ into
-  "No record" — and those were more often for questions a runbook answers (31) than for the one none does.
-- **The observed setup answers from the app's search on ∅** (in the third column, ✓∅ = MemoryRouter attached
-  nothing and the answer came from the app's search). It is still the model reading a page: Q8 ("the Friday after
-  Thanksgiving") needs the date worked out against the freeze window, and 3 times the model said "No record"
-  with freeze.md attached by MemoryRouter. The label on those answers ("MemoryRouter attached … tokens") says this
-  "No record" is the model's reading, not a retrieval miss.
-- These are totals over every run. Model replies vary from run to run, and so does which calls come back empty.
+- **Covered questions with nothing attached, per run, of 18**: quiet 0 · busy 13 to 17 · busy with the stricter prompt
+  14 to 16 · busy, app sees ∅ 9 to 11. All busy setups together: 119 of 162.
+- **Covered questions right, per run, of 18**: quiet 18 · busy 1 to 5 · busy with the stricter prompt 2 to 4 · busy, app
+  sees ∅ 15 to 16.
+- **The search fallback** ran for 81 answers in the last setup, 30 of them covered questions; 26 of those 30 came out right.
+- **Still wrong in the last setup**: covered questions: Q6 4– 2–∅↻ 2✎∅↻; questions no runbook covers: Q13 6⇄ 3⇄∅↻. Q6 is
+  about the freeze, whose page covers all services; the stricter prompt sometimes makes the model rule that page out
+  even though it has it. Q13 is a pasted alert that names the service only in a label, and the model used the page it
+  was given, the freeze or another service's rollback. The token count cannot show either.
+- **The checker** (4 calls at a time) was handed the right runbook in 36 of 36 calls on covered questions, and nothing
+  in 26 of 42 calls on the others.
+- **Why empty?** We measured the first prompt on the 6 covered questions before building. Nine projects under one
+  boundary: 0 of 36 calls empty with 4 at a time, 37 of 84 with 12 at a time. The same fourteen runbooks in one project:
+  0 of 18 and 0 of 60. Other runs of this demo were using the same account during part of that. In the two bursts we
+  timed, the 33 empty calls took 14.3 to 15.8 seconds, against a median near 10 seconds for 4 at a time. That looks like
+  a time limit on the lookup, but nothing in the reply confirms it.
+- **Reading ∅** compares prompt tokens with the same call without a boundary. It says whether something was attached,
+  not what.
+- One model (`gpt-4o-mini`) was measured for the answers. Every reply is printed or in `out/report.json`, so you can
+  disagree with the grader.
+- Each run: 247–249 MemoryRouter calls, 41,249–41,839 prompt + 4,388–4,446 reply tokens, 13:32 to 15:16 (min:s).
 
 ## Use it in your own app
 
-- **Log attached tokens on every MemoryRouter call.** Keep a no-boundary baseline per system prompt (or per
-  prompt + question) and record `prompt_tokens − baseline`. That is your hit rate and your ∅ count; nothing else in
-  the reply carries it.
-- **Treat ∅ as a retrieval event, not as an answer.** Retry, rephrase, or — as here — run your own
-  `search --types document` and pass the page in yourself. `observed()` in `demo.py` is about 20 lines.
-- **Put the source on the answer.** "From MemoryRouter: freeze.md" / "MemoryRouter attached nothing; searched:
-  rollback.md" lets a reader tell a real gap from a miss. A bare "No record" can't.
-- **Don't rely on "Do not guess" alone.** It changes how the model fails, not whether retrieval found anything.
+- **Log attached tokens on every MemoryRouter call.** Keep a no-boundary baseline per prompt + question and record
+  `prompt_tokens − baseline`. That is your hit rate and your ∅ count; nothing else in the reply carries it.
+- **Treat ∅ as a retrieval event, not as an answer.** Retry, rephrase, or, as here, run your own `search --types document`
+  and pass the page in. `observed()` in `demo.py` is about 20 lines.
+- **Test at the traffic you expect.** One question at a time, this setup looks fine.
+- **Keep the number of projects under one boundary small** if you can: with the same fourteen runbooks in a single project,
+  none of our calls came back empty (see Measured).
+- **Say in the prompt what each document is about** ("one service each"). Otherwise the page your fallback finds for a real
+  gap, which is some other service's page, becomes the answer.
+- **Put the source on the answer.** "MemoryRouter attached nothing; searched: payments-api-rollback.md" next to "No record"
+  lets a reader see that only another service's page was found.
+- **Attached is not the same as right.** The token count says that something was attached, not what. For that, use a checker
+  like step 5 on a sample of calls.
 
 ## Troubleshooting
 
-- `this memorylake CLI has no 'router' command` — upgrade the CLI (v20261015 or later).
-- `MemoryRouter refused the call for lack of balance` — the memory steps still run; top up to see the answers.
-- `the documents are still processing after 6 minutes` — run again; the demo starts over.
+- `this memorylake CLI has no 'router' command`: upgrade the CLI (v20261015 or later).
+- `MemoryRouter refused the call for lack of balance`: the memory steps still run; top up to see the answers.
+- `the documents are still processing after 6 minutes`: run again; the demo starts over.
+- **No ∅ on covered questions in your run**: it depends on how busy the service is at that moment; step 10 says so. The totals
+  above are over several runs.
+- **Attached tokens on a question no runbook covers**: MemoryRouter can also attach personal memories stored on your own
+  account, and closest pages of other services. Step 5 shows which.
 - Leftovers from an interrupted run: `python3 demo.py cleanup` (everything is prefixed `mlu-erm-`).
 
 ## Files
 
-- `demo.py` — the whole demo (standard library only): CLI wrapper, setup, upload and import, search, the checker,
+- `demo.py`: the whole demo (standard library only): CLI wrapper, setup, upload and import, search, the checker,
   MemoryRouter calls with baselines, the observed path with its search fallback, grading, metrics, cleanup
-- `data/oncall.json` — the questions (with the runbook and the answer used for grading), the two system prompts,
-  the fallback wording and the checker prompt
-- `data/runbooks/` — the six runbooks (plain ASCII Markdown)
-- `web/server.py`, `web/static/` — the browser companion (standard library HTTP + server-sent events)
+- `data/oncall.json`: the questions (with the runbook and the answer used for grading), the two system prompts, the
+  fallback wording and the checker prompt
+- `data/runbooks/`: the fourteen runbooks (plain ASCII Markdown)
+- `web/server.py`, `web/static/`: the browser companion (standard library HTTP + server-sent events)

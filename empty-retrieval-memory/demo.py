@@ -1,27 +1,25 @@
 #!/usr/bin/env python3
-"""empty-retrieval-memory — the on-call assistant says "No record", and you cannot tell whether that is true.
+"""empty-retrieval-memory: the on-call assistant says "No record", and you cannot tell whether that is true.
 
-Larkspur Pay (a fictional payments company) keeps its platform runbooks in shared memory: six short documents —
-rollback sign-off, Postgres failover, partner rate limits, Sev1 escalation, certificate rotation, the holiday change
-freeze. An on-call assistant (an ordinary model call through MemoryRouter with `--boundary`) answers from them.
+Larkspur Pay (a fictional payments company) keeps its platform runbooks in shared memory: fourteen short documents, one
+project per service. One on-call assistant (an ordinary model call through MemoryRouter with `--boundary`) covers every
+service, so its boundary spans all nine projects.
 
-Some calls come back with nothing attached: MemoryRouter found no page for the question as it was typed, and the
-reply does not say so. With a plain system prompt, the model then answers anyway, from nowhere ("We keep payment
-webhook logs for 90 days"). The usual fix is one more sentence in the prompt: "If you do not know, reply 'No record.'
-Do not guess." It works: nothing is invented any more. But now a retrieval miss and a question no runbook covers get
-the same reply, "No record", and the engineer on call cannot tell them apart.
+One question at a time, that works. When many people ask at once, some calls come back with nothing attached (∅), although
+the runbook is there and the question names the service, and the reply does not say so. The demo asks thirteen questions
+four ways:
+  · quiet hour: 4 calls at a time;
+  · busy hour: 12 calls at a time, nothing else changed: on ∅ the model invents an answer, "Do not guess" or not;
+  · busy hour with a stricter prompt: the inventions stop, but a runbook that was not attached and a runbook that does
+    not exist now get the same reply, "No record";
+  · busy hour, strict prompt, and the app watches each call: prompt tokens no higher than the same call without a boundary
+    mean nothing was attached. Then the app runs `search --types document --top-k 1` itself, asks again with that page,
+    and labels where the answer came from.
 
-The demo asks ten questions three ways:
-  · the plain system prompt;
-  · the "Do not guess" prompt;
-  · the "Do not guess" prompt, and the app watches each call: prompt tokens no higher than the same call without a
-    boundary mean MemoryRouter attached nothing (∅). Then the app runs `search --types document --top-k 1` itself,
-    asks again with that page, and labels where the answer came from.
-
-Model replies can vary from run to run; the README reports totals over all runs.
+How many calls come back empty depends on how busy the service is; the README reports totals over all runs.
 
 Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key. Router
-calls are billed to your MemoryLake balance (about 140 calls per run, roughly 30,000 tokens).
+calls are billed to your MemoryLake balance (about 250 calls per run; the run prints its total).
 """
 from __future__ import annotations
 
@@ -144,9 +142,11 @@ class CLI:
                 time.sleep(2 * attempt)
                 continue
             e = CLIError([self.binary, *map(str, args)], rc, out, err)
-            if retryable and attempt < 4 and e.has(*self.TRANSIENT):
+            # 503 AUTHORIZATION_UNAVAILABLE is refused before anything runs, so writes are safe to repeat too.
+            refused = e.has("authorization_unavailable")
+            if (refused or retryable) and attempt < (6 if refused else 4) and (refused or e.has(*self.TRANSIENT)):
                 attempt += 1
-                note(f"network hiccup; retry {attempt}/4 in {2 * attempt}s")
+                note(f"{'service busy' if refused else 'network hiccup'}; retry {attempt} in {2 * attempt}s")
                 time.sleep(2 * attempt)
                 continue
             raise e
@@ -212,6 +212,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         if rc != 0 or "Logged in: yes" not in out:
             die("not logged in. Either export MEMORYLAKE_API_KEY=sk-… or run `memorylake auth login` first.")
     team = cli.run("team", "get")
+    # A personal team is named after its owner's e-mail address: do not print it in full.
+    team["name"] = re.sub(r"^(.)[^@\s]*@", r"\1…@", team.get("name") or "")
     note(f"connected to team “{team.get('name')}” as {team.get('caller_role')}")
     cli.team = team  # type: ignore[attr-defined]
     ws = (workspace or env.get("MEMORYLAKE_WORKSPACE", "")).strip()
@@ -243,14 +245,24 @@ MODEL = "gpt-4o-mini"        # answers: router chat (OpenAI Chat Completions)
 CHECK_MODEL = "claude-haiku-4-5"  # checker: router messages, copies out what it was given
 RUNS = 3                     # answers per question per arm
 CHECKS = 2                   # checker calls per question
-PROJECTS = ("runbooks",)                     # the MemoryLake project the demo creates
-ARMS = ("plain", "noguess", "observed")     # the three ways of asking
+ARMS = ("quiet", "busy", "strict", "observed")     # the four ways of asking
+PROMPT = {"quiet": "noguess", "busy": "noguess", "strict": "strict", "observed": "strict"}
+AT_ONCE = {"quiet": 4, "busy": 12, "strict": 12, "observed": 12}   # calls in flight at the same time
 
 
 # --------------------------------------------------------------------------- data
 
 def load_data() -> dict:
     return json.loads((DATA / "oncall.json").read_text(encoding="utf-8"))
+
+
+def service_of(key: str) -> str:
+    """`payments-api-rollback` → `payments-api`; one MemoryLake project per service."""
+    return key.rsplit("-", 1)[0]
+
+
+def services() -> list[str]:
+    return list(dict.fromkeys(service_of(r["key"]) for r in load_data()["runbooks"]))
 
 
 def cid(*parts: str) -> str:
@@ -291,6 +303,11 @@ NO_RECORD = re.compile(r"no record|no (?:information|runbook|data|details|entry|
                        r"can't (?:find|provide)", re.I)
 
 
+def short(text: str, n: int) -> str:
+    """One question on one line; a long pasted alert keeps its end, where the question is."""
+    return text if len(text) <= n else "…" + text[-(n - 1):]
+
+
 def answer_line(reply: str) -> str:
     m = ANSWER.search(reply)
     return " ".join((m.group(1) if m else reply.strip().split("\n")[0]).split())
@@ -298,25 +315,26 @@ def answer_line(reply: str) -> str:
 
 def grade(q: dict, reply: str, tokens: int, empty: int) -> dict:
     """Every reply is graded, the ∅ ones too: with nothing attached it is still what the engineer on call reads.
-      right = the runbook's answer, or “No record” where no runbook covers it ·
-      missed = “No record” although a runbook has the answer · invented = anything else"""
-    whole = norm(reply)
+      right = the runbook's answer, or “No record” where no runbook covers it · missed = “No record” although a runbook
+      has the answer · borrowed = a name or command out of a runbook that does not answer this · invented = anything else"""
+    whole, line_ = norm(reply), answer_line(reply)
     nothing = bool(tokens and empty and tokens <= empty)
-    said_none = bool(NO_RECORD.search(answer_line(reply)))
-    if q["runbook"] is None:
-        v = "right" if said_none or NO_RECORD.search(whole) else "invented"
-    elif any(t in whole for t in q["truth"]) and not said_none:
+    # First sentence only: "X must sign off. The runbook does not mention Y" is an answer, not a “No record”.
+    said_none = bool(NO_RECORD.search(re.split(r"\.\s", line_)[0]))
+    if said_none:
+        v = "missed" if q["runbook"] else "right"
+    elif any(t in whole for t in q["truth"]):
         v = "right"
-    elif said_none:
-        v = "missed"
+    elif any(t in whole for t in load_data()["values"]):
+        v = "borrowed"
     else:
         v = "invented"
-    return dict(empty=nothing, clause=answer_line(reply), verdict=v, said_none=said_none)
+    return dict(empty=nothing, clause=line_, verdict=v, said_none=said_none)
 
 
-MARK = {"right": "✓", "missed": "–", "invented": "✎", None: "·"}
-ORDER = ("invented", "missed", "right", None)
-VERDICTS = ("right", "missed", "invented")
+MARK = {"right": "✓", "missed": "–", "invented": "✎", "borrowed": "⇄", None: "·"}
+ORDER = ("invented", "borrowed", "missed", "right", None)
+VERDICTS = ("right", "missed", "borrowed", "invented")
 
 
 def shown(a: dict) -> str:
@@ -359,29 +377,37 @@ def demo_files(cli: CLI, echo: bool = False) -> list[dict]:
 
 
 def setup(cli: CLI) -> dict:
-    if demo_boundaries(cli) or any(find_project(cli, p) for p in PROJECTS) or demo_files(cli):
+    if demo_boundaries(cli) or any(find_project(cli, p) for p in services()) or demo_files(cli):
         note("an earlier run left the demo memory behind; starting over")
         cleanup(cli, quiet=True)
     d = load_data()
     world: dict = dict(project={}, boundary={})
-    p = cli.run("proj", "create", "--name", f"{d['company']} runbooks", "--custom-id", cid("runbooks"),
-                "--description", "Platform on-call runbooks. Demo data.", scoped=True)
-    world["project"]["runbooks"] = p["id"]
-    b = cli.run("boundary", "create", "--name", "On-call assistant: runbooks", "--custom-id", cid("runbooks"),
-                "--projects", world["project"]["runbooks"], scoped=True)
+    names = services()
+
+    def create(nk: tuple[int, str]) -> str:
+        n, svc = nk
+        what = "all services" if svc == "company" else svc
+        return cli.run("proj", "create", "--name", f"{d['company']} runbooks: {what}", "--custom-id", cid(svc),
+                       "--description", "Platform on-call runbooks. Demo data.", scoped=True, echo=n == 0)["id"]
+
+    with ThreadPoolExecutor(2) as pool:
+        world["project"] = dict(zip(names, pool.map(create, enumerate(names))))
+    b = cli.run("boundary", "create", "--name", "On-call assistant: all runbooks", "--custom-id", cid("runbooks"),
+                "--projects", ",".join(world["project"].values()), scoped=True)
     world["boundary"]["runbooks"] = b["id"]
-    note("one project for the six runbooks (documents) and one boundary over it. Every answer is "
-         "`router chat … --boundary`: MemoryRouter picks what to attach, and the reply never says what it picked")
+    note(f"{len(names)} projects, one per service (the other {len(names) - 1} with the same command), and one boundary over all of "
+         "them: the assistant covers every service. Every answer is `router chat … --boundary`: MemoryRouter picks what to "
+         "attach, and the reply never says what it picked")
     emit("world", "", **world)
     return world
 
 
 def load_world(cli: CLI) -> dict:
     bs = {x["custom_id"]: x["id"] for x in demo_boundaries(cli)}
-    p = find_project(cli, "runbooks")
-    if not p or cid("runbooks") not in bs:
+    found = {svc: find_project(cli, svc) for svc in services()} if cid("runbooks") in bs else {}
+    if not found or not all(found.values()):
         die("the demo memory does not exist yet; run `python3 demo.py` first")
-    return dict(project={"runbooks": p["id"]}, boundary={"runbooks": bs[cid("runbooks")]})
+    return dict(project={svc: p["id"] for svc, p in found.items()}, boundary={"runbooks": bs[cid("runbooks")]})
 
 
 # --------------------------------------------------------------------------- step 3: the runbooks
@@ -429,20 +455,27 @@ def store(cli: CLI, world: dict) -> dict:
     view = runbooks_view(d)
     out = [f"\n  {d['company']} {d['team']} — {len(view)} runbooks:"]
     for v in view:
-        out.append(f"    {v['file']:<16} {v['title']}")
+        out.append(f"    {v['file']:<28} {v['title']}")
         out.append(f"        {v['first'][:104]}")
     emit("text", "\n".join(out))
     t0 = time.time()
     items = {r["key"]: upload(cli, r["key"], echo=k == 0) for k, r in enumerate(d["runbooks"])}
-    note(f"{len(items)} runbooks uploaded to the Library; importing them into the runbooks project")
-    project = world["project"]["runbooks"]
-    try:
-        cli.run("proj", "doc", "import", "--project", project, *items.values(), "--wait", scoped=True)
-    except CLIError as e:
-        if not e.has(*CLI.TRANSIENT):
-            raise
-        note("the import call hit a network error; waiting for the documents already submitted")
-    wait_docs(cli, project, {lib_name(r["key"]) for r in d["runbooks"]})
+    note(f"{len(items)} runbooks uploaded to the Library; importing each into its service's project")
+
+    def put(nk: tuple[int, str]) -> None:
+        n, svc = nk
+        keys = [k for k in items if service_of(k) == svc]
+        project = world["project"][svc]
+        try:
+            cli.run("proj", "doc", "import", "--project", project, *[items[k] for k in keys], "--wait", scoped=True, echo=n == 0)
+        except CLIError as e:
+            if not e.has(*CLI.TRANSIENT):
+                raise
+            note("the import call hit a network error; waiting for the documents already submitted")
+        wait_docs(cli, project, {lib_name(k) for k in keys})
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(put, enumerate(world["project"])))
     note(f"indexed in {int(time.time() - t0)} s")
     emit("memory", "", runbooks=view, items=len(items))
     return dict(items=items)
@@ -450,9 +483,9 @@ def store(cli: CLI, world: dict) -> dict:
 
 # --------------------------------------------------------------------------- step 4: can the index find them?
 
-def search_page(cli: CLI, project: str, query: str, echo: bool = False) -> dict:
+def search_page(cli: CLI, world: dict, query: str, echo: bool = False) -> dict:
     """The top document `search --types document --top-k 1` returns for the question: its file and page text."""
-    res = cli.run("search", query, "--projects", project, "--types", "document", "--top-k", "1",
+    res = cli.run("search", query, "--projects", ",".join(world["project"].values()), "--types", "document", "--top-k", "1",
                   scoped=True, echo=echo) or {}
     docs = res.get("documents") or []
     if not docs:
@@ -467,13 +500,14 @@ def search_page(cli: CLI, project: str, query: str, echo: bool = False) -> dict:
 def find_all(cli: CLI, world: dict) -> dict:
     d = load_data()
     rows = []
-    for k, q in enumerate(d["questions"]):
-        hit = search_page(cli, world["project"]["runbooks"], q["say"], echo=k == 0)
+    with ThreadPoolExecutor(4) as pool:
+        hits = list(pool.map(lambda kq: search_page(cli, world, kq[1]["say"], echo=kq[0] == 0), enumerate(d["questions"])))
+    for q, hit in zip(d["questions"], hits):
         if q["runbook"]:
             tag = "← the runbook with the answer" if hit["key"] == q["runbook"] else f"← not it (answer is in {q['runbook']}.md)"
         else:
             tag = "← closest page; no runbook covers this"
-        emit("text", f"  {q['id']:<4} {q['say'][:66]:<66}  top 1: {hit['file'] or 'nothing':<15} {tag}")
+        emit("text", f"  {q['id']:<4} {short(q['say'], 66):<66}  top 1: {hit['file'] or 'nothing':<27} {tag}")
         rows.append(dict(q=q["id"], file=hit["file"], key=hit["key"], right=hit["key"] == q["runbook"]))
     n = sum(r["right"] for r, q in zip(rows, d["questions"]) if q["runbook"])
     m = sum(1 for q in d["questions"] if q["runbook"])
@@ -541,18 +575,18 @@ def answer(cli: CLI, q: dict, boundary: str, system: str, empty: int, echo: bool
 
 
 def observed(cli: CLI, world: dict, q: dict, empty: int, echo: bool = False) -> dict:
-    """The “Do not guess” prompt, and the app looks at what the call cost: prompt tokens no higher than the same call
+    """The strict prompt, and the app looks at what the call cost: prompt tokens no higher than the same call
     without a boundary mean MemoryRouter attached nothing. Then the app searches the runbooks itself
     (`search --types document --top-k 1`) and asks again with that page in the system prompt, without a boundary."""
     d = load_data()
-    a = answer(cli, q, world["boundary"]["runbooks"], d["system"]["noguess"], empty, echo=echo)
+    a = answer(cli, q, world["boundary"]["runbooks"], d["system"]["strict"], empty, echo=echo)
     if a["verdict"] is None or not a["empty"]:
         return a
-    hit = search_page(cli, world["project"]["runbooks"], q["say"], echo=echo)
+    hit = search_page(cli, world, q["say"], echo=echo)
     if not hit["text"]:
         a.update(source="none")
         return a
-    system = f"{d['system']['noguess']}\n\n{d['fallback_header']}\n({hit['file']})\n{hit['text']}"
+    system = f"{d['system']['strict']}\n\n{d['fallback_header']}\n({hit['file']})\n{hit['text']}"
     got = chat(cli, q["say"], None, system, echo)
     if not got:
         return a
@@ -628,7 +662,7 @@ def show_attached(cli: CLI, world: dict) -> list[dict]:
         base = list(pool.map(lambda q: check(cli, q, None)["tokens"], qs))
     first = check(cli, qs[0], boundary, base[0], echo=True)
     jobs = [(n, k) for n in range(len(qs)) for k in range(CHECKS) if (n, k) != (0, 0)]
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(4) as pool:
         got = dict(zip(jobs, pool.map(lambda nk: check(cli, qs[nk[0]], boundary, base[nk[0]]), jobs)))
     got[(0, 0)] = first
     out, raws = [], []
@@ -657,7 +691,7 @@ def ask_all(cli: CLI, world: dict, arm: str, base: dict) -> list[dict]:
     d = load_data()
     boundary = world["boundary"]["runbooks"]
     qs = d["questions"]
-    system = d["system"]["plain" if arm == "plain" else "noguess"]
+    system = d["system"][PROMPT[arm]]
     if arm == "observed":
         ask = lambda q, echo=False: observed(cli, world, q, base.get(q["id"], 0), echo)
     else:
@@ -665,7 +699,7 @@ def ask_all(cli: CLI, world: dict, arm: str, base: dict) -> list[dict]:
     first = ask(qs[0], True)
     if not cli.router_ok:  # type: ignore[attr-defined]
         return []
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(AT_ONCE[arm]) as pool:
         futs = {(q["id"], k): pool.submit(ask, q) for n, q in enumerate(qs) for k in range(RUNS) if (n, k) != (0, 0)}
         got = {key: f.result() for key, f in futs.items()}
     if not cli.router_ok:  # type: ignore[attr-defined]
@@ -707,28 +741,30 @@ def tally(rows: list[dict]) -> dict:
 def tally_line(t: dict) -> str:
     return (f"{t['right']}/{t['answers']} right · {t['invented']} invented"
             + (f" ({t['empty_invented']} with nothing attached)" if t["invented"] else "")
+            + (f" · {t['borrowed']} from the wrong runbook" if t["borrowed"] else "")
             + f" · “No record” {t['no_record']}×"
             + (f", {t['no_record_wrong']} of them where a runbook has the answer" if t["no_record"] else "")
             + (f" · {t['fallback']} answered from the search fallback" if t["fallback"] else ""))
 
 
 def metrics(rows: list[dict]) -> list[dict]:
-    """Per question, over every MemoryRouter call with the boundary: how often something was attached, and how many
-    tokens. The reply never says this; `usage.prompt_tokens` minus the no-boundary baseline is the only trace."""
-    d = load_data()
+    """Per question, over every MemoryRouter call with the boundary: how many came back empty in the quiet hour and in
+    the busy one, and how many tokens were attached otherwise. The reply never says this; `usage.prompt_tokens` minus the
+    no-boundary baseline is the only trace."""
     out = []
-    for q in d["questions"]:
-        calls = [a for r in rows if r["q"] == q["id"] for a in r["answers"] if a["verdict"]]
-        hit = [a.get("attached", 0) for a in calls if not a["empty"]]
-        nothing = sum(bool(a["empty"]) for a in calls)
-        out.append(dict(q=q["id"], calls=len(calls), hits=len(hit), empty=nothing,
-                        tokens=sorted(hit)[len(hit) // 2] if hit else 0))
+    for q in load_data()["questions"]:
+        calls = [(r["arm"] == "quiet", a) for r in rows if r["q"] == q["id"] for a in r["answers"] if a["verdict"]]
+        hit = sorted(a.get("attached", 0) for _, a in calls if not a["empty"])
+        n = lambda quiet: sum(z is quiet for z, _ in calls)
+        nil = lambda quiet: sum(z is quiet and bool(a["empty"]) for z, a in calls)
+        out.append(dict(q=q["id"], covered=bool(q["runbook"]), quiet=n(True), quiet_empty=nil(True), busy=n(False),
+                        busy_empty=nil(False), tokens=hit[len(hit) // 2] if hit else 0))
     return out
 
 
 def instead(rows: list[dict]) -> list[str]:
     """What the assistant told the engineer instead of the runbook's answer: one line per distinct reply."""
-    order = ["invented", "missed"]
+    order = ["invented", "borrowed", "missed"]
     seen, found = set(), []
     for r in rows:
         for a in r["answers"]:
@@ -744,15 +780,15 @@ def instead(rows: list[dict]) -> list[str]:
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 10
+TOTAL = 11
 LOCK = threading.Lock()
-ARM_STEP = {"plain": 6, "noguess": 7, "observed": 8}
+ARM_STEP = {"quiet": 6, "busy": 7, "strict": 8, "observed": 9}
 
 
 def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     t0 = time.time()
     d = load_data()
-    banner(2, TOTAL, "Set up — a project for the runbooks, and a boundary over it")
+    banner(2, TOTAL, "Set up — a project per service, and one boundary over all of them")
     world = setup(cli)
 
     banner(3, TOTAL, f"The team's memory — {len(d['runbooks'])} runbooks")
@@ -771,12 +807,14 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
         banner(ARM_STEP[arm], TOTAL, f"Ask the on-call assistant — {d['arms'][arm]['short']}")
         if not cli.router_ok:  # type: ignore[attr-defined]
             break
-        key = "plain" if arm == "plain" else "noguess"
-        if arm != "observed":
+        key = PROMPT[arm]
+        if arm in ("quiet", "strict"):
             emit("text", "\n  system prompt, as the app sends it on every call:\n"
                  + "\n".join("    │ " + x for x in d["system"][key].splitlines()))
+        if arm == "busy":
+            note("the same questions, prompt and boundary as in step 6. Only the number of calls in flight changes")
         if arm == "observed":
-            note("the same “Do not guess” prompt. After each call the app compares prompt tokens with the same call "
+            note("the same strict prompt. After each call the app compares prompt tokens with the same call "
                  "without a boundary: equal means MemoryRouter attached nothing (∅). Then the app runs `search "
                  "--types document --top-k 1` itself and asks again, without a boundary, with that page in the "
                  "system prompt — and labels where the answer came from")
@@ -784,8 +822,8 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
             note("first, each question once without a boundary and with this system prompt: those prompt tokens are "
                  "the prompt alone, so a boundary call with the same count had nothing attached (∅)")
             base[key] = baselines(cli, d["system"][key])
-        note(f"`router chat --boundary` ({MODEL}, temperature 0), each question {RUNS}×. ✓ right · ✎ invented · "
-             "– “No record” although a runbook has it · ∅ nothing attached · ↻ answered from the app's search")
+        note(f"`router chat --boundary` ({MODEL}, temperature 0), each question {RUNS}×, {AT_ONCE[arm]} calls at a time. ✓ right · ✎ invented · "
+             "⇄ out of the wrong runbook · – “No record” although a runbook has it · ∅ nothing attached · ↻ answered from the app's search")
         got = ask_all(cli, world, arm, base[key])
         rows += got
         if not cli.router_ok:  # type: ignore[attr-defined]
@@ -794,33 +832,34 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
         emit("text", f"\n    {d['arms'][arm]['short']}: {tally_line(tallies[arm])}")
         emit("tally", "", arm=arm, **tallies[arm])
 
-    banner(9, TOTAL, "Per-retrieval metrics — what each MemoryRouter call attached")
+    banner(10, TOTAL, "Per-retrieval metrics — what each MemoryRouter call attached")
     met = metrics(rows)
     if met:
-        note("every boundary call in steps 6–8. Attached tokens = the call's prompt tokens minus the same call "
+        note("every boundary call in steps 6–9. Attached tokens = the call's prompt tokens minus the same call "
              "without a boundary; nothing in the reply says this")
-        emit("text", "  question                                                              calls  attached  ∅   median tokens")
+        emit("text", f"  {'nothing attached (∅), of all calls':<67}  {'quiet':>7}  {'busy':>7}   median tokens when attached")
         qs = {q["id"]: q for q in d["questions"]}
         for m in met:
-            emit("text", f"  {m['q']:<4} {qs[m['q']]['say'][:62]:<62}  {m['calls']:>4}  {m['hits']:>8}  {m['empty']:>2}  "
-                         f"{m['tokens'] or '—':>6}")
-        tot = sum(m["calls"] for m in met)
-        nil = sum(m["empty"] for m in met)
-        emit("text", f"  {'all':<67}  {tot:>4}  {tot - nil:>8}  {nil:>2}")
-        emit("metrics", "", rows=met, calls=tot, empty=nil)
+            emit("text", f"  {m['q']:<4} {short(qs[m['q']]['say'], 62):<62}  {m['quiet_empty']:>3}/{m['quiet']:<3}  "
+                         f"{m['busy_empty']:>3}/{m['busy']:<3}   {m['tokens'] or '—':>4}" + ("" if m["covered"] else "   no runbook covers it"))
+        tot = {k: sum(m[k] for m in met if m["covered"]) for k in ("quiet", "quiet_empty", "busy", "busy_empty")}
+        emit("text", f"  {'questions a runbook answers':<67}  {tot['quiet_empty']:>3}/{tot['quiet']:<3}  {tot['busy_empty']:>3}/{tot['busy']:<3}")
+        if not tot["busy_empty"]:
+            note("no covered question came back empty this time: the service was not busy enough. The README has totals")
+        emit("metrics", "", rows=met, covered=tot)
 
-    banner(10, TOTAL, "Scoreboard")
+    banner(11, TOTAL, "Scoreboard")
     for arm in ARMS:
         if arm in tallies:
             emit("text", f"  {d['arms'][arm]['short']:<28} {tally_line(tallies[arm])}")
-    t = tallies.get("noguess")
+    t = tallies.get("strict")
     if t and t["no_record"]:
-        emit("text", f"\n  With “Do not guess”, the assistant said “No record” {t['no_record']} times; "
+        emit("text", f"\n  In the busy hour with the stricter prompt, the assistant said “No record” {t['no_record']} times; "
                      f"{t['no_record_wrong']} of those were for a question a runbook answers. "
                      "The reply reads the same either way.")
     said = instead(rows)
     if said:
-        emit("text", "\n  what the assistant told the engineer instead of the runbook's answer (✎ invented · – “No "
+        emit("text", "\n  what the assistant told the engineer instead of the runbook's answer (✎ invented · ⇄ wrong runbook · – “No "
                      "record” · ∅ nothing attached · ↻ after the app's search):\n"
              + "\n".join(said[:14]) + (f"\n    … {len(said) - 14} more in out/report.json" if len(said) > 14 else ""))
     tok = cli.tokens  # type: ignore[attr-defined]
@@ -839,7 +878,7 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
 # --------------------------------------------------------------------------- read-only subcommands
 
 def show_offline() -> dict:
-    """Offline: the six runbooks and the ten questions."""
+    """Offline: the runbooks and the questions."""
     d = load_data()
     view = runbooks_view(d)
     for v in view:
@@ -858,10 +897,10 @@ def ask_one(cli: CLI, text: str) -> dict:
     world = load_world(cli)
     say = " ".join(text.split())
     if not say:
-        die("give a question, e.g. \"Who do I wake up if a Sev1 is still burning after half an hour?\"")
+        die("give a question, e.g. \"Who has to sign off before I roll back payments-api?\"")
     q = dict(id="Q", say=say, runbook=None, truth=[], kind="asked")
     cli.router_ok = True  # type: ignore[attr-defined]
-    got = chat(cli, say, None, d["system"]["noguess"], echo=True)
+    got = chat(cli, say, None, d["system"]["strict"], echo=True)
     if not got:
         return {}
     empty = got[1]
@@ -885,12 +924,12 @@ def cleanup(cli: CLI, quiet: bool = False) -> None:
     for b in demo_boundaries(cli, echo=not quiet):
         cli.run("boundary", "delete", b["id"], echo=not quiet)
     n_docs = n_proj = 0
-    for name in PROJECTS:
-        proj = find_project(cli, name, echo=not quiet)
+    for name in services():
+        proj = find_project(cli, name, echo=not quiet and name == services()[0])
         if not proj:
             continue
         n_docs += len(project_docs(cli, proj["id"]))
-        cli.run("proj", "delete", proj["id"], scoped=True, echo=not quiet)
+        cli.run("proj", "delete", proj["id"], scoped=True, echo=not quiet and n_proj == 0)
         n_proj += 1
     files = demo_files(cli, echo=not quiet)
     for k, f in enumerate(files):
@@ -905,8 +944,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", nargs="?", default="run", choices=["run", "ask", "runbooks", "cleanup"],
                     help="run = full demo (default); ask \"<question>\" = one question the observed way (attached "
-                         "tokens, search fallback, where the answer came from); runbooks = the six runbooks and the "
-                         "ten questions (offline); cleanup = delete everything")
+                         "tokens, search fallback, where the answer came from); runbooks = the runbooks and the "
+                         "questions (offline); cleanup = delete everything")
     ap.add_argument("args", nargs="*", help="for ask: a question")
     ap.add_argument("--reset", action="store_true", help="accepted for symmetry: every run starts over")
     ap.add_argument("--show-json", action="store_true", help="print the raw JSON the CLI returns")
@@ -916,7 +955,7 @@ def main() -> None:
     except AttributeError:
         pass
     if args.command == "runbooks":
-        banner(1, 1, "Runbooks — the six runbooks and the ten questions (offline)")
+        banner(1, 1, "Runbooks — the runbooks and the questions (offline)")
         show_offline()
         return
     total = TOTAL if args.command == "run" else 2
@@ -928,12 +967,12 @@ def main() -> None:
         return
     if args.command == "ask":
         if not args.args:
-            die("usage: python3 demo.py ask \"Who do I wake up if a Sev1 is still burning after half an hour?\"")
+            die("usage: python3 demo.py ask \"Who has to sign off before I roll back payments-api?\"")
         banner(2, 2, f"Ask — “{' '.join(args.args)}”: what was attached, and where the answer came from")
         ask_one(cli, " ".join(args.args))
         return
     run_pipeline(cli, reset=args.reset)
-    print("\nDone. Try `python3 demo.py ask \"Can I ship a hotfix the Friday after Thanksgiving?\"`; "
+    print("\nDone. Try `python3 demo.py ask \"Who has to sign off before I roll back payments-api?\"`; "
           "`python3 demo.py cleanup` removes the demo data.")
 
 

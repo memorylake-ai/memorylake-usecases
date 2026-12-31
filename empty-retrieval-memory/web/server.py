@@ -137,7 +137,7 @@ class App:
     def ask(self, question: str) -> dict:
         self._ready()
         if not str(question).strip():
-            raise ValueError("type a question, e.g. Who do I wake up if a Sev1 is still burning after half an hour?")
+            raise ValueError("type a question, e.g. Who has to sign off before I roll back payments-api?")
         return demo.ask_one(self.cli, str(question))
 
 
@@ -147,7 +147,7 @@ APP = App()
 def data_bundle() -> dict:
     d = demo.load_data()
     return {"company": d["company"], "team": d["team"], "runbooks": demo.runbooks_view(d),
-            "arms": d["arms"], "questions": d["questions"], "system": d["system"],
+            "arms": d["arms"], "questions": d["questions"], "system": d["system"], "prompts": demo.PROMPT, "at_once": demo.AT_ONCE,
             "fallback_header": d["fallback_header"],
             "prefix": demo.PREFIX, "runs": demo.RUNS, "model": demo.MODEL, "check_model": demo.CHECK_MODEL}
 
