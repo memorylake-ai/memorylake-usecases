@@ -99,6 +99,15 @@ class CLIError(RuntimeError):
         return any(n.lower() in blob for n in needles)
 
 
+def project_hits_only(args, reply):
+    """`search --projects …` without `--actors` also searches your own actor, i.e. whatever MemoryLake already
+    remembers about you. Those facts are not part of this demo: keep only the hits owned by the projects."""
+    args = [str(a) for a in args]
+    if args[:1] == ["search"] and "--projects" in args and "--actors" not in args and isinstance(reply, dict):
+        reply["facts"] = [f for f in reply.get("facts") or [] if (f.get("owner") or {}).get("type") != "actor"]
+    return reply
+
+
 class CLI:
     """Runs `memorylake …`, echoes the command, parses the JSON reply, retries read-only calls."""
 
@@ -144,7 +153,7 @@ class CLI:
         if self.show_json and out.strip():
             emit("json", out.rstrip())
         try:
-            return json.loads(out) if out.strip() else None
+            return project_hits_only(args, json.loads(out)) if out.strip() else None
         except json.JSONDecodeError:
             return out
 
