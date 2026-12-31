@@ -4,6 +4,9 @@ A runnable version of the MemoryLake use case
 [*Give Marketing Teams AI That Carries Campaign Context From Brief to Launch*](https://www.memorylake.ai/en/usecase/ai-memory-for-marketing-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
+**Watch it run:** [CLI, 6:35](https://github.com/memorylake-ai/memorylake-usecases/releases/download/deck-chart-memory-v2/deck-chart-memory-cli-demo.mp4) · [Web, 8:14](https://github.com/memorylake-ai/memorylake-usecases/releases/download/deck-chart-memory-v2/deck-chart-memory-web-demo.mp4)
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/deck-chart-memory-v2); GitHub serves them as downloads).
+
 **The problem.** A growth team keeps its monthly results where marketers keep them: in review decks, as native
 PowerPoint charts. It saves the decks into shared memory so that everyone's assistant can answer from them. A native
 chart carries its numbers in the `.pptx` itself — the chart XML caches every value, and an embedded workbook holds the
@@ -22,9 +25,9 @@ Asked for the affiliate channel, the assistant answers *"The cost per acquisitio
 2026 was 31 USD."* Nothing tells the reader that this was an estimate.
 
 The other deck is a conversion-rate chart with two bars per page, and what the index says about it changes from import
-to import: in 8 of 12 imports the index gave no value, in 3 it gave one to eleven, and in 1 it read all twelve correctly
-off the bars. Without a value the answer is *"The conversion rate of Larkhaven's Backpacks landing page in September
-2026 is not provided."*
+to import: in 16 of 21 imports the index gave no value, in 4 it gave one to eleven, and in 1 it read all twelve
+correctly off the bars. Without a value the answer is *"The conversion rate of Larkhaven's Backpacks landing page in
+September 2026 is not provided."*
 
 **The habit that does not help.** Typing the numbers into the speaker notes "so search finds them". The notes are in the
 file, but they are **not anywhere in the index**, and never in what MemoryRouter attached.
@@ -36,12 +39,12 @@ file, but they are **not anywhere in the index**, and never in what MemoryRouter
   `zipfile` + XML, no PowerPoint, no export) takes each chart's cached series, and `chart_csv()` writes them as a CSV
   that goes into memory next to the deck.
 
-| over 4 runs (72 answers each) | right | estimate | wrong | incomplete | no figure |
+| over 7 runs (126 answers each) | right | estimate | wrong | incomplete | no figure |
 |---|---|---|---|---|---|
-| **decks as saved** (no data labels) | **3/72** | 47 | 9 | 4 | 9 |
-| the same decks, numbers in the speaker notes | **0/72** | 33 | 6 | 15 | 18 |
-| the same decks, **data labels on** | **61/72** | 0 | 0 | 11 | 0 |
-| decks as saved **+ chart data (CSV)** | **55/72** | 0 | 5 | 12 | 0 |
+| **decks as saved** (no data labels) | **3/126** | 70 | 12 | 17 | 24 |
+| the same decks, numbers in the speaker notes | **3/126** | 54 | 16 | 27 | 26 |
+| the same decks, **data labels on** | **106/126** | 0 | 0 | 19 | 1 |
+| decks as saved **+ chart data (CSV)** | **91/126** | 0 | 14 | 21 | 0 |
 
 *Estimate* = the answer names the right bars, but at least one figure is only close to the deck's (within 10%).
 
@@ -49,10 +52,15 @@ file, but they are **not anywhere in the index**, and never in what MemoryRouter
 > the time the index kept 4 of the 20 printed values, and only the CSV made the answers right. The index now reads every
 > printed label, so the demo was rebuilt around the chart that still fails: one without labels.
 
-The labelled decks and the CSV do not reach 72 either, and that is not memory: with either one, the asked figures were
-in what MemoryRouter attached in 48 of 48 readable checker calls. gpt-4o-mini had them and still slipped. Data labels
-on: 11 on the under-$40 list (one channel left out). CSV: 12 on the under-$40 list (one channel left out), 5 on the
-biggest rise (Tents, +1.1 points, instead of Jackets, +1.5).
+An estimate can also land on the wrong bar. In one run the index described the unlabelled slide with a range, *"the other
+channels ranging from roughly $26 to $57"*. The assistant answered that affiliate cost *"approximately $26"* (that is
+Retargeting; affiliate is $31.40) and put Influencer at $57 in the top three (that is Paid social), 3 times out of 3.
+
+The labelled decks and the CSV do not reach 126 either, and that is not memory: with either one, the asked figures were
+in what MemoryRouter attached in 84 of 84 readable checker calls. gpt-4o-mini had them and still slipped. Data labels
+on: 19 on the under-$40 list (one or more channels left out), 1 that said no channel was under $40 (counted as no
+figure). CSV: 21 on the under-$40 list (one or more channels left out), 14 on the biggest rise (Tents, +1.1 points,
+instead of Jackets, +1.5).
 
 ## Prerequisites
 
@@ -265,22 +273,23 @@ chart — no model call.
 
 ## Measured
 
-4 runs, 18 answers per boundary per run; 24 checker calls per boundary. Answers from the first runs were re-graded with
+7 runs, 18 answers per boundary per run; 42 checker calls per boundary. Answers from the first runs were re-graded with
 the final grading rules.
 
-- **Chart A, no labels** (12 imports): no exact value in 12 of them; 5 to 8 of the 8 values given as whole-number
+- **Chart A, no labels** (21 imports): no exact value in 21 of them; 3 to 8 of the 8 values given as whole-number
   estimates.
-- **Chart B, no labels** (12 imports): in 8 of 12 imports the index gave no value, in 3 it gave one to eleven, and in 1
+- **Chart B, no labels** (21 imports): in 16 of 21 imports the index gave no value, in 4 it gave one to eleven, and in 1
   it read all twelve correctly off the bars. Its axis runs from 0 to 6 and every value has one decimal, so a careful
   look can be exact; nothing in the index says which kind of reading you got.
-- **Labels on** (4 imports of each chart): 32 of 32 and 48 of 48 values read.
-- **Speaker notes** in the index: 0 of 8 imports; in what MemoryRouter attached: 0 of 24 readable checker calls.
-- **Estimates said as facts**: of the 80 estimate answers, 45 carried no "about", "around" or "approximately".
-- **Per question, deck as saved**: Q1 12 ≈, Q2 3 ✓ 9 ·, Q3 11 ≈ 1 ◐, Q4 9 ✗ 3 ◐, Q5 12 ≈, Q6 12 ≈.
-- **Per question, numbers in notes**: Q1 9 ≈ 3 ·, Q2 12 ·, Q3 6 ≈ 6 ◐, Q4 6 ✗ 6 ◐, Q5 12 ≈, Q6 6 ≈ 3 ◐ 3 ·.
-- **Per question, data labels on**: Q1 12 ✓, Q2 12 ✓, Q3 1 ✓ 11 ◐, Q4 12 ✓, Q5 12 ✓, Q6 12 ✓.
-- **Per question, deck + chart data**: Q1 12 ✓, Q2 12 ✓, Q3 12 ◐, Q4 7 ✓ 5 ✗, Q5 12 ✓, Q6 12 ✓.
-- Each run: 96 MemoryRouter calls, 42,343–43,565 prompt + 11,989–12,536 reply tokens, 4:27 to 4:45 (min:s).
+- **Labels on** (7 imports of each chart): 56 of 56 and 84 of 84 values read.
+- **Speaker notes** in the index: 0 of 14 imports; in what MemoryRouter attached: 0 of 42 readable checker calls.
+- **Estimates said as facts**: of the 124 estimate answers, 66 carried no "about", "around" or "approximately".
+- **Per question, deck as saved**: Q1 18 ≈ 3 ·, Q2 3 ✓ 18 ·, Q3 13 ≈ 3 ✗ 5 ◐, Q4 9 ✗ 9 ◐ 3 ·, Q5 21 ≈, Q6 18 ≈ 3 ◐.
+- **Per question, numbers in notes**: Q1 15 ≈ 3 ✗ 3 ·, Q2 3 ✓ 18 ·, Q3 9 ≈ 12 ◐, Q4 9 ✗ 12 ◐, Q5 18 ≈ 3 ✗, Q6 12 ≈ 1 ✗ 3
+  ◐ 5 ·.
+- **Per question, data labels on**: Q1 21 ✓, Q2 21 ✓, Q3 1 ✓ 19 ◐ 1 ·, Q4 21 ✓, Q5 21 ✓, Q6 21 ✓.
+- **Per question, deck + chart data**: Q1 21 ✓, Q2 21 ✓, Q3 21 ◐, Q4 7 ✓ 14 ✗, Q5 21 ✓, Q6 21 ✓.
+- Each run: 96 MemoryRouter calls, 42,343–43,565 prompt + 11,989–12,536 reply tokens, 4:27 to 5:24 (min:s).
 
 ## Use it in your own app
 
