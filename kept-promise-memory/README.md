@@ -1,5 +1,7 @@
 # Kept promise memory: your second brain keeps the findings, not the promises — unless the app writes them
 
+> **1 January 2027: `demo.py` has been rewritten; this page still describes the October 2026 version and is being replaced today.**
+
 A runnable version of the MemoryLake use case
 [*Give Your AI a Second Brain That Actually Remembers Your Work*](https://www.memorylake.ai/en/usecase/ai-second-brain-for-knowledge-workers),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).

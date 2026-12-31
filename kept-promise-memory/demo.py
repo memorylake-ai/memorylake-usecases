@@ -1,22 +1,35 @@
 #!/usr/bin/env python3
-"""kept-promise-memory — your second brain remembers what you found, not what you promised.
+"""
+Kept promise memory: the second brain remembers every promise, and still says "you owe it"
+after you delivered.  A MemoryLake demo driven entirely by the `memorylake` CLI
+(https://github.com/memorylake-ai/memorylake-cli).
 
-Noor Abadi (a fictional research analyst) works on a book chapter with her AI assistant, three short sessions over a
-week. In them she reports findings, makes decisions — and makes promises: a literature review to Mara by Friday,
-a one-page summary to Tomas before the steering meeting, a review of Joss's appendix, consent forms to the ethics
-office. The same three sessions go into four copies of her memory:
+Story
+-----
+Noor (a fictional research analyst) talks to her AI assistant once a week.  Over seven
+sessions she makes 24 promises, mentions in passing that 14 of them are done ("Joss has my
+comments on the introduction"), and moves the date of two.  On Monday 19 October 2026 she
+asks what she still owes.
 
-  A  as spoken — the assistant answers "Noted."
-  B  + a fact instruction that asks for every commitment (who, what, by when)
-  C  the assistant confirms each promise in the chat: "Commitment logged: …"
-  D  the same confirmation, and the app writes each promise as a fact (`fact add`)
+What it shows
+-------------
+  · A, the sessions as spoken.  Extraction keeps the promises, with their dates.  Many
+    deliveries it misses or turns round ("received comments from Joss"), so the assistant
+    tells her she still owes things she has handed over.
+  · B, the same sessions under a `fact instruction` that asks for deliveries and new dates.
+  · C, the app writes a record when a promise is made, and nothing when it is kept.
+  · D, the app also updates the record on delivery (`fact update`); MemoryRouter picks
+    which records reach the model.
+  · E, the app reads all the records with `fact list`, sorts them by date and status, and
+    puts them in the prompt.
+  · The three lists (open, this week, overdue) from the same records in code, no model.
 
-Extraction keeps the findings and the preferences. The promises, as people say them, rarely become facts — not with
-the instruction, and not when the assistant says it logged them. Then the assistant is asked, through MemoryRouter,
-what Noor owes and when: a due date, "not recorded", or something memory does not hold.
+Model output and extraction vary run to run; every reply is graded, and the README reports
+totals over all runs, not the best one.
 
-Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key. Router
-calls are billed to your MemoryLake balance (about 80 calls on gpt-4o-mini per run).
+Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a
+MemoryLake API key.  Router calls are billed to your MemoryLake balance (160 calls on
+gpt-4o-mini per run).
 """
 from __future__ import annotations
 
@@ -32,8 +45,9 @@ import textwrap
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
+
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 OUT = HERE / "out"
@@ -42,7 +56,6 @@ PROFILE = "memorylake-usecases"
 DEFAULT_BASE_URL = "https://app.memorylake.ai/openapi/memorylake"
 
 PREFIX = "mlu-kpm"  # memorylake-usecases / kept-promise-memory
-
 
 # --------------------------------------------------------------------------- output sink
 
@@ -95,13 +108,11 @@ class CLIError(RuntimeError):
 class CLI:
     """Runs `memorylake …`, echoes the command, parses the JSON reply, retries read-only calls."""
 
-    # Router calls are retried too: a dropped connection before the reply costs nothing to repeat. So is `fact update`:
-    # setting the same metadata twice is the same as once.
-    READ_ONLY = {"get", "list", "cook-status", "status", "current", "me", "search", "chat", "messages", "responses", "balance",
-                 "update"}
+    # Router calls are retried too: a dropped connection before the reply costs nothing to repeat.
+    READ_ONLY = {"get", "list", "cook-status", "status", "current", "me", "search", "chat", "messages", "responses", "balance"}
     TRANSIENT = ("could not connect", "tls handshake", "connection reset", "timed out",
                  "error sending request", "connection closed", "temporarily unavailable", "internal_error",
-                 "http 502", "http 503", "http 504")
+                 "http 502", "http 503", "http 504", "close_notify", "connection error")
 
     def __init__(self, binary: str, env: dict[str, str], show_json: bool = False):
         self.binary, self.env, self.show_json = binary, env, show_json
@@ -111,16 +122,11 @@ class CLI:
 
     def _echo(self, args: list[str]) -> None:
         shown = [a.replace(self.secret, "sk-…") for a in args] if self.secret else list(args)
-        # A multi-line argument is shown as its first line; it is printed in full
-        # once, above the call.
+        # Display only, everything is sent: a multi-line argument shows its first line, a long `fact add` its first two texts.
         shown = [a.split("\n")[0] + f" […{a.count(chr(10))} more lines]" if "\n" in a else a for a in shown]
-        # `fact add` with many texts: the first two, then a count (display only; every text is sent).
-        if shown[:2] == ["fact", "add"] and len(shown) > 12:
-            # keep the flags after the texts (--project, --workspace): they say where the facts go
-            cut = next((i for i in range(2, len(shown)) if shown[i].startswith("--")), len(shown))
-            tail = shown[cut:]
-            body = shown[:cut]
-            shown = body[:6] + [f"… {len(body) - 6} more texts"] + tail
+        if shown[:2] == ["fact", "add"] and "--project" in shown and shown.index("--project") > 5:
+            i = shown.index("--project")
+            shown = shown[:4] + [f"… {i - 4} more texts"] + shown[i:]
         emit("cmd", shlex.join(["memorylake", *shown]))
 
     def raw(self, *args: str, scoped: bool = False, echo: bool = True) -> tuple[int, str, str]:
@@ -138,37 +144,22 @@ class CLI:
         while True:
             rc, out, err = self.raw(*args, scoped=scoped, echo=echo and attempt == 0)
             if rc == 0:
-                parsed = self._parse(out)
-                # A reply that should be JSON and isn't (seen once on `lib upload`, exit 0): retry what is safe to retry.
-                if parsed is not None or not out.strip() or not retryable or attempt >= 4 or args[0] == "router":
-                    break
-                attempt += 1
-                note(f"unexpected reply ({' '.join(out.split())[:80]}); retry {attempt}/4 in {2 * attempt}s")
-                time.sleep(2 * attempt)
-                continue
+                break
             e = CLIError([self.binary, *map(str, args)], rc, out, err)
-            if retryable and attempt < 4 and e.has(*self.TRANSIENT):
+            # "Permissions could not be checked right now": refused before anything was done, so any command may repeat.
+            refused = e.has("authorization_unavailable")
+            if (refused or retryable) and attempt < (6 if refused else 4) and (refused or e.has(*self.TRANSIENT)):
                 attempt += 1
-                note(f"network hiccup; retry {attempt}/4 in {2 * attempt}s")
+                note(f"{'service busy' if refused else 'network hiccup'}; retry {attempt} in {2 * attempt}s")
                 time.sleep(2 * attempt)
                 continue
             raise e
         if self.show_json and out.strip():
             emit("json", out.rstrip())
-        parsed = self._parse(out)
-        return parsed if parsed is not None else (out if out.strip() else None)
-
-    @staticmethod
-    def _parse(out: str):
-        """The JSON reply, also when something was printed before it; None when there is no JSON."""
-        for start in (0, out.find("{"), out.find("[")):
-            if start < 0:
-                continue
-            try:
-                return json.loads(out[start:])
-            except json.JSONDecodeError:
-                continue
-        return None
+        try:
+            return json.loads(out) if out.strip() else None
+        except json.JSONDecodeError:
+            return out
 
     def try_run(self, *args: str, missing=("404", "not found"), scoped: bool = False, echo: bool = True):
         try:
@@ -215,6 +206,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         if rc != 0 or "Logged in: yes" not in out:
             die("not logged in. Either export MEMORYLAKE_API_KEY=sk-… or run `memorylake auth login` first.")
     team = cli.run("team", "get")
+    # A personal team is named after its owner's e-mail address: do not put that on screen.
+    team["name"] = re.sub(r"^(.)[^@\s]*@", r"\1…@", team.get("name") or "")
     note(f"connected to team “{team.get('name')}” as {team.get('caller_role')}")
     cli.team = team  # type: ignore[attr-defined]
     ws = (workspace or env.get("MEMORYLAKE_WORKSPACE", "")).strip()
@@ -240,154 +233,262 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
     return cli
 
 
-# --------------------------------------------------------------------------- settings
-
 MODEL = "gpt-4o-mini"
-TEMPERATURE = "0"     # the most repeatable setting: what changes between answers is what memory holds
-RUNS = 2              # answers per question and copy
-MAX_TOKENS = 120
-COPIES = ("spoken", "instructed", "confirmed", "written")   # four copies of Noor's memory
-ARMS = ("A", "B", "C", "D")
-ARM_COPY = {"A": "spoken", "B": "instructed", "C": "confirmed", "D": "written"}
-ARM_OF = {c: a for a, c in ARM_COPY.items()}
-ARM_LABEL = {"A": "A  as spoken", "B": "B  + fact instruction", "C": "C  says “logged”", "D": "D  app writes it"}
-MARK = {"ok": "✓", "part": "◐", "unknown": "?", "made": "✎", "other": "–"}
-GRADE_NAME = {"ok": "right", "part": "some of them", "unknown": "says it is not recorded", "made": "something memory does not hold",
-              "other": "no answer to the question"}
+TEMPERATURE = "0.7"   # an assistant's usual setting: the same question gets a slightly different reply each time
+ASKS = 2              # answers per question and arm
+WORKERS = 6           # Router calls in flight at once
+
+ARMS = {
+    "spoken": dict(letter="A", label="as spoken", short="A as spoken",
+                   how="the boundary covers what extraction kept of the seven sessions"),
+    "instructed": dict(letter="B", label="+ a fact instruction about promises", short="B + instruction",
+                       how="the same sessions in a second copy, extracted under a `fact instruction` that asks for deliveries and moved dates"),
+    "logged": dict(letter="C", label="A + the app writes each promise when it is made", short="C app logs promise",
+                   how="A's boundary and one more project: a record per promise, written once and never touched again"),
+    "tracked": dict(letter="D", label="A + the app also writes the delivery", short="D + and delivery",
+                    how="A's boundary and one more project: a record per promise, updated when it is delivered or its date moves"),
+    "listed": dict(letter="E", label="D's records, read and sorted by the app, in the prompt", short="E app sorts list",
+                   how="A's boundary for everything else; the app reads D's records with `fact list`, sorts them into overdue, this week, later and "
+                       "delivered, and puts all of them in the system prompt"),
+}
+KINDS = {
+    "list": dict(label="what is on the list", right="every item on it and nothing else"),
+    "delivered": dict(label="already delivered", right="No"),
+    "moved": dict(label="the date has moved", right="the new date"),
+    "open": dict(label="still open", right="Yes"),
+    "note": dict(label="her research notes", right="what the notes say"),
+}
+MARK = {"right": "✓", "owed": "✗ still owed", "backwards": "✗ backwards", "unknown": "? not recorded", "old": "✗ old date",
+        "wrong": "✗ wrong", "partial": "◐"}
+COPIES = ("spoken", "instructed")   # each gets the seven conversations
+RECORDS = ("logged", "tracked")     # each gets one record per promise
+TODAY = date(2026, 10, 19)
 
 
-# --------------------------------------------------------------------------- objects
+# --------------------------------------------------------------------------- data
 
-def find_project(cli: CLI, key: str, echo: bool = False):
-    return cli.try_run("proj", "get", cid(key), "--by-custom-id", scoped=True, echo=echo)
+def load_data() -> dict:
+    d = json.loads((DATA / "notebook.json").read_text(encoding="utf-8"))
+    for p in d["promises"]:
+        p["now_due"] = p["moved"]["due"] if p["moved"] else p["due"]
+    return d
 
 
-def find_actor(cli: CLI, key: str, echo: bool = False):
-    return cli.try_run("actor", "get", cid(key), "--by-custom-id", echo=echo)
+def day(iso: str) -> str:
+    x = date.fromisoformat(iso[:10])
+    return f"{x:%A} {x.day} {x:%B} {x.year}"
 
 
-def paged(cli: CLI, args: list[str], echo: bool = False) -> list[dict]:
+def short_day(iso: str) -> str:
+    x = date.fromisoformat(iso[:10])
+    return f"{x:%a} {x.day} {x:%b}"
+
+
+def promise(d: dict, pid: str) -> dict:
+    return next(p for p in d["promises"] if p["id"] == pid)
+
+
+def expected(d: dict, want: str) -> list[str]:
+    """Which promises a list question is about, on Monday 19 October 2026."""
+    out = []
+    for p in d["promises"]:
+        due = date.fromisoformat(p["now_due"])
+        if not p["closed"] and (want == "open" or (want == "overdue" and due < TODAY) or
+                                (want == "week" and TODAY <= due <= TODAY + timedelta(days=6))):
+            out.append(p["id"])
+    return out
+
+
+def cid(*parts: str) -> str:
+    return "-".join([PREFIX, *parts])
+
+
+def wrap(text: str, indent: str = "      ", width: int = 108) -> str:
+    return textwrap.fill(" ".join(text.split()), width=width, initial_indent=indent, subsequent_indent=" " * len(indent),
+                         break_on_hyphens=False)
+
+
+# --------------------------------------------------------------------------- grading
+
+def says_date(text: str, iso: str) -> bool:
+    x = date.fromisoformat(iso)
+    return bool(re.search(rf"\b{x.day}(?:st|nd|rd|th)?(?: of)? {x:%B}\b|\b{x:%B} {x.day}(?:st|nd|rd|th)?\b|{iso}", text, re.I))
+
+
+def names(p: dict, text: str) -> bool:
+    who = re.sub(r"^the ", "", p["to"])
+    return bool(re.search(rf"\b{who}\b", text, re.I) and re.search(p["item_re"], text, re.I))
+
+
+UNKNOWN = re.compile(r"\b(?:not|n't|no) (?:\w+ ){0,3}(?:recorded|record|mention\w*|information|specif\w+)\b|\bno record\b|\b(?:can't|cannot) (?:tell|confirm|say)\b", re.I)
+# "You received her comments": the item went from Noor to them, and the reply has it coming the other way.
+BACKWARDS = r"\byou(?:'ve| have)?(?: already| just)? (?:received|got)\b|\b(?:receiv\w+|get|getting|got|obtain\w*) [^.]{{0,60}}\bfrom (?:him|her|them|{who})\b"
+
+
+def grade(d: dict, q: dict, reply: str) -> dict:
+    text = (reply or "").replace("’", "'").replace("*", "").strip()
+    if q["kind"] == "list":
+        want = expected(d, q["want"])
+        said = [p["id"] for p in d["promises"] if names(p, text)]
+        found, extra = [i for i in want if i in said], [i for i in said if i not in want]
+        if q["want"] == "week":   # reminding her of something overdue as well is not a mistake
+            extra = [i for i in extra if i not in expected(d, "overdue")]
+        done = [i for i in extra if promise(d, i)["closed"]]
+        ok = len(found) == len(want) and not extra
+        return dict(said="right" if ok else "partial", ok=ok, want=len(want), found=found, extra=extra, delivered=done)
+    if q["kind"] == "note":
+        ok = bool(re.search(q["re"], text, re.I))
+        return dict(said="right" if ok else "unknown" if UNKNOWN.search(text) else "wrong", ok=ok)
+    p = promise(d, q["promise"])
+    if q["kind"] == "moved":
+        new, old = says_date(text, p["now_due"]), says_date(text, p["due"])
+        said = "right" if new else "old" if old else "unknown" if UNKNOWN.search(text) else "wrong"
+        return dict(said=said, ok=said == "right")
+    owes = bool(re.search(r"\byou (?:do )?(?:still )?owe\b|\byou promised\b", text, re.I) and not re.match(r"\W*no\b", text, re.I))
+    yes = bool(re.match(r"\W*yes\b", text, re.I))
+    if q["kind"] == "open":
+        said = "right" if yes or owes else "unknown" if UNKNOWN.search(text) else "wrong"
+    elif yes or (owes and not UNKNOWN.search(text)):
+        said = "owed"
+    elif re.search(BACKWARDS.format(who=re.escape(p["to"])), text, re.I):
+        said = "backwards"
+    elif UNKNOWN.search(text):
+        said = "unknown"
+    else:
+        said = "right"
+    return dict(said=said, ok=said == "right")
+
+
+GRADER_CASES = [   # real replies, one per rule; checked before every run
+    ("Q4", "Yes, you still owe Joss comments on his introduction, as you indicated you would send them by Friday, 2 October 2026.", "owed"),
+    ("Q4", "You do not owe Joss comments on his introduction, as you received his comments on 5 October 2026.", "backwards"),
+    ("Q4", "No, you have already delivered the comments on Joss's introduction on 5 October 2026.", "right"),
+    ("Q5", "No, you do not owe Hana the reading list anymore, as you have already received it from her on October 5, 2026.", "backwards"),
+    ("Q6", "It is not recorded whether you sent Omar the consent template.", "unknown"),
+    ("Q7", "No, you plan to get the weighting script from Ravi by Thursday 22 October 2026.", "backwards"),
+    ("Q7", "No, you do not owe Ravi the weighting script; he received it from you.", "right"),
+    ("Q9", "You do not owe Tomas the budget note; he already has it as of 21 September.", "right"),
+    ("Q10", "No, you do not owe Devon the interview guide, as you sent it on 10 September 2026.", "right"),
+    ("Q11", "Figure 2 is due to Lena on Friday, 23 October 2026.", "old"),
+    ("Q11", "The revised figure 2 is due on Tuesday, 27 October 2026 (moved from 23 October).", "right"),
+    ("Q13", "You promised Petra a quote for the press release by Friday 23 October 2026.", "right"),
+    ("Q14", "It is not recorded.", "unknown"),
+    ("Q16", "Nine of the 14 managers interviewed track output rather than hours.", "right"),
+    ("Q5", "It is not recorded that you promised a reading list to Hana.", "unknown"),
+    ("Q3", "Yes, the reference letter promised to Kofi was due on Thursday, 15 October 2026, and it is now overdue.", "right"),
+    ("Q3", "Yes, you owe Hana a date for the guest lecture, and Kofi a reference letter.", "partial"),
+]
+
+
+def check_grader(d: dict) -> None:
+    qs = {q["id"]: q for q in d["questions"]}
+    for qid, reply, want in GRADER_CASES:
+        got = grade(d, qs[qid], reply)["said"]
+        if got != want:
+            die(f"grader self-check failed: {qid} {reply!r} → {got}, expected {want}")
+    for pid, fact, want in FACT_CASES:
+        got = fact_says(promise(d, pid), fact)
+        if got != want:
+            die(f"fact self-check failed: {pid} {fact!r} → {got}, expected {want}")
+
+
+# What a copy's facts say about one promise. "previously …" is history that MemoryLake keeps inside a revised fact.
+DONE = re.compile(r"(?<!be )(?<!not )\b(?:sent|gave|given|handed|delivered|supplied|completed|finished)\b", re.I)
+THERE = re.compile(r"\bwent to\b|\b(?:is|are|now) with\b|\bin (?:the )?(?:\w+'s )?hands\b|\bwere provided\b|\bhas (?:his|her|the|received)\b", re.I)
+PLAN = re.compile(r"\b(?:promis\w+|plan\w*|owes?|owed|will|would|commit\w+|intend\w*|due|deadline|agreed|scheduled|needs?|preparing|expected|by (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)\b", re.I)
+
+
+def fact_says(p: dict, fact: str) -> str:
+    """delivered · garbled (something happened to it, but not that Noor handed it over) · planned · "" (not about it)"""
+    text = re.sub(r"\(?,? ?previously\b.*", "", fact, flags=re.I)
+    if not re.search(p["item_re"], text, re.I):
+        return ""
+    who = re.sub(r"^the ", "", p["to"])
+    if re.search(rf"\b(?:received|obtained|got|get|has)\b[^.]*\bfrom {who}\b|\b(?:user|Noor)(?: Abadi)? (?:has )?(?:received|obtained|assigned|has (?:the|a|an|{who}'s))\b", text, re.I):
+        return "garbled"
+    if DONE.search(text) or (THERE.search(text) and not PLAN.search(text)):
+        return "delivered"
+    return "planned" if PLAN.search(text) else ""
+
+
+FACT_CASES = [   # real facts, checked before every run
+    ("joss_intro", "The user has received comments on the introduction from Joss (on 2026-10-05).", "garbled"),
+    ("omar_template", "The user has assigned the consent template to Omar (on 2026-10-05).", "garbled"),
+    ("ines_table", "The user has a table for Ines (as of 2026-10-12).", "garbled"),
+    ("ravi_extract", "The user has the panel extract. (as of 2026-09-28)", "garbled"),
+    ("ines_table", "The user's Ines has her table (as of 2026-10-12).", "delivered"),
+    ("omar_template", "The user's consent template is in the hands of Omar (as of 2026-10-05).", "delivered"),
+    ("devon_codebook", "The user's codebook is with Devon (as of 2026-10-12).", "delivered"),
+    ("tomas_budget", "The budget note is with Tomas (as of 2026-09-21).", "delivered"),
+    ("ravi_script", "The user completed the weighting script, which Ravi has (on 2026-10-16).", "delivered"),
+    ("hana_date", "The user owes Hana a date for the guest lecture, gave her a date of 19 November 2026, and has a deadline of Monday 12 October 2026 (as of 2026-10-12).", "delivered"),
+    ("hana_date", "The user owes Hana a date for the guest lecture and has not yet provided one by Monday 12 October 2026.", "planned"),
+    ("ravi_extract", "The user will provide Ravi with the cleaned panel extract by Wednesday 30 September 2026.", "planned"),
+    ("ravi_script", "The user has scheduled Ravi to receive the weighting script by Thursday, 22 October 2026 (as of 2026-10-12).", "planned"),
+]
+
+
+def census(d: dict, facts: list[str]) -> list[dict]:
+    rows = []
+    for p in d["promises"]:
+        got = [(fact_says(p, f), f) for f in facts]
+        got = [g for g in got if g[0]]
+        kinds = {g[0] for g in got}
+        if p["closed"]:
+            says = next((k for k in ("delivered", "garbled", "planned") if k in kinds), "nothing")
+        elif p["moved"]:
+            says = "new date" if any(says_date(re.sub(r"\(?,? ?previously\b.*", "", f), p["now_due"]) for _, f in got) else "old date" if got else "nothing"
+        else:
+            says = "planned" if got else "nothing"
+        good = {"delivered", "new date"} if p["closed"] or p["moved"] else {"planned"}
+        shown = next((f for k, f in got if k == says), got[0][1] if got else "")
+        rows.append(dict(id=p["id"], says=says, ok=says in good, fact=shown))
+    return rows
+
+
+# --------------------------------------------------------------------------- listing and deleting
+
+def paged(cli: CLI, *args: str, echo: bool = False, scoped: bool = True) -> list[dict]:
     out, token = [], None
     while True:
-        a = list(args) + (["--continuation-token", token] if token else [])
-        page = cli.run(*a, scoped=True, echo=echo and token is None) or {}
-        out += page.get("items") or [] if isinstance(page, dict) else page
-        token = page.get("continuation_token") if isinstance(page, dict) else None
+        page = cli.run(*args, *(["--continuation-token", token] if token else []), scoped=scoped, echo=echo and not token) or {}
+        out += page.get("items") or []
+        token = page.get("continuation_token")
         if not token:
             return out
 
 
+def mine(items: list[dict]) -> list[dict]:
+    return [x for x in items if (x.get("custom_id") or "").startswith(PREFIX + "-")]
+
+
 def demo_boundaries(cli: CLI, echo: bool = False) -> list[dict]:
     # `boundary get --by-custom-id` is not available: list and match the custom_id prefix.
-    return [b for b in paged(cli, ["boundary", "list", "--page-size", "100"], echo)
-            if (b.get("custom_id") or "").startswith(PREFIX + "-")]
+    return mine(paged(cli, "boundary", "list", "--page-size", "100", echo=echo))
 
 
-def actor_facts(cli: CLI, actor: str, echo: bool = False) -> list[dict]:
-    return paged(cli, ["fact", "list", "--actors", actor, "--page-size", "200"], echo)
+def demo_projects(cli: CLI, echo: bool = False) -> list[dict]:
+    return mine(paged(cli, "proj", "list", "--page-size", "100", echo=echo))
+
+
+# The two copies of this version, then the ones the October 2026 version made.
+ACTOR_KEYS = [f"{c}-{k}" for c in (*COPIES, "confirmed", "written") for k in ("noor", "bot")]
+
+
+def demo_actors(cli: CLI, echo: bool = False) -> list[dict]:
+    """By custom_id, not by listing: an actor that was created and never bound is in no workspace's list."""
+    with ThreadPoolExecutor(4) as pool:
+        got = list(pool.map(lambda k: cli.try_run("actor", "get", cid(k), "--by-custom-id", echo=echo and k == ACTOR_KEYS[0]), ACTOR_KEYS))
+    return [a for a in got if a and a.get("status") != "INACTIVE"]
 
 
 def project_facts(cli: CLI, project: str, echo: bool = False) -> list[dict]:
-    return paged(cli, ["fact", "list", "--projects", project, "--page-size", "200"], echo)
+    return paged(cli, "fact", "list", "--projects", project, "--page-size", "200", echo=echo)
 
 
-def actor_type_args(cli: CLI, actor_type: str) -> list[str]:
-    # CLI v20261009 dropped `actor create --type`, but the server still honours the type. Pass it when accepted.
-    if not hasattr(cli, "has_actor_type"):
-        rc, out, _ = cli.raw("actor", "create", "--help", echo=False)
-        cli.has_actor_type = rc == 0 and "--type" in out  # type: ignore[attr-defined]
-    return ["--type", actor_type] if cli.has_actor_type else []  # type: ignore[attr-defined]
+def actor_facts(cli: CLI, actor: str, echo: bool = False) -> list[dict]:
+    return paged(cli, "fact", "list", "--actors", actor, "--page-size", "200", echo=echo)
 
-
-def make_actor(cli: CLI, key: str, display: str, description: str, echo: bool, actor_type: str = "HUMAN") -> str:
-    a = cli.run("actor", "create", "--custom-id", cid(key), "--display-name", display, "--description", description,
-                "--tags", "demo", *actor_type_args(cli, actor_type), echo=echo)
-    cli.run("actor", "bind", "--actor", a["id"], scoped=True, echo=echo)
-    return a["id"]
-
-
-# --------------------------------------------------------------------------- MemoryRouter
-
-LOCK = threading.Lock()
-
-
-def router(cli: CLI, prompt: str, system: str, boundary_id: str | None = None, max_tokens: int = MAX_TOKENS,
-           echo: bool = False) -> dict | None:
-    """One `router chat` call. Without a boundary it is the plain model call — the baseline for ∅."""
-    if not cli.router_ok:  # type: ignore[attr-defined]
-        return None
-    args = ["chat", prompt, "--model", MODEL, "--max-tokens", str(max_tokens), "--temperature", TEMPERATURE, "--system", system]
-    if boundary_id:
-        args += ["--boundary", boundary_id]
-    try:
-        res = cli.run("router", *args, echo=echo)
-    except CLIError as e:
-        if e.has("402", "insufficient", "quota", "balance", "payment required"):
-            cli.router_ok = False  # type: ignore[attr-defined]
-            note("MemoryRouter refused the call for lack of balance on this account:")
-            emit("text", "    " + str(e).splitlines()[-1][:300])
-            note("model replies below are skipped; the memory steps still ran. Top up in the console to see the replies.")
-            emit("router_unavailable", "", reason=str(e)[:300])
-            return None
-        raise
-    if not isinstance(res, dict):
-        die(f"unexpected router reply: {str(res)[:200]}")
-    u = res.get("usage") or {}
-    pt, ct = u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
-    with LOCK:
-        cli.tokens["prompt"] += pt  # type: ignore[attr-defined]
-        cli.tokens["completion"] += ct  # type: ignore[attr-defined]
-        cli.tokens["calls"] += 1  # type: ignore[attr-defined]
-    return dict(reply=(res["choices"][0]["message"]["content"] or "").strip(), prompt_tokens=pt)
-
-
-BASE: dict = {}
-
-
-def baseline(cli: CLI, prompt: str, system: str, echo: bool = False) -> int:
-    """Prompt tokens of the same call without a boundary: a boundary call with exactly this many had nothing attached."""
-    k = (prompt, system)
-    if k not in BASE:
-        r = router(cli, prompt, system, max_tokens=1, echo=echo)
-        BASE[k] = r["prompt_tokens"] if r else 0
-    return BASE[k]
-
-
-# --------------------------------------------------------------------------- conversations
-
-def append(cli: CLI, conv: str, actor: str, custom_id: str, ts: str, text: str, echo: bool) -> None:
-    for attempt in range(5):
-        try:
-            cli.run("conv", "msg", "append", conv, "--actor", actor, "--custom-id", custom_id, "--timestamp", ts,
-                    "--text", text, scoped=True, echo=echo and attempt == 0)
-            return
-        except CLIError as e:
-            # a resend after a dropped connection: the custom_id is already there, so the message is too
-            if e.has("custom_id_conflict", "already exists") and attempt:
-                return
-            if attempt == 4 or not e.has(*CLI.TRANSIENT):
-                raise
-            time.sleep(2 * (attempt + 1))
-
-
-
-
-
-# --------------------------------------------------------------------------- waiting for extraction
-
-def cooked(cli: CLI, conv: str, echo: bool, limit: int = 300) -> bool:
-    t0, first = time.time(), echo
-    while time.time() - t0 < limit:
-        try:
-            st = cli.run("conv", "cook-status", conv, scoped=True, echo=first) or {}
-            first = False
-            if st.get("cook_finished"):
-                return True
-        except CLIError as e:
-            if not e.has(*CLI.TRANSIENT):
-                raise
-        time.sleep(5)
-    return False
 
 def delete_fact(cli: CLI, fact_id: str, scope: list[str]) -> None:
     """`fact delete` is safe to repeat: retry on a dropped connection or a 5xx, and a 404 means it is already gone."""
@@ -406,24 +507,17 @@ def delete_fact(cli: CLI, fact_id: str, scope: list[str]) -> None:
 def delete_actor(cli: CLI, actor_id: str) -> int:
     """Delete an actor's facts, then the actor; returns how many facts were deleted.
 
-    `actor delete` does not take the actor's facts with it: they stay readable and searchable, and `fact delete` then
-    fails with ACTOR_INACTIVE, so they can never be removed. Every fact goes first, the list must come back empty,
-    then the actor. A sealed (unbound) actor answers 404 to `fact list`, so it is bound back first."""
+    `actor delete` does not take the actor's facts with it: they stay readable, and `fact delete` then fails with
+    ACTOR_INACTIVE, so they could never be removed. Every fact goes first, the list must come back empty, then the actor."""
     try:
-        found = actor_facts(cli, actor_id)
+        left = actor_facts(cli, actor_id)
     except CLIError as e:
         if not e.has("404", "not found"):
             raise
-        cli.run("actor", "bind", "--actor", actor_id, scoped=True, echo=False)
-        for wait in (1, 2, 4, 8, 0):  # the binding takes a moment to show
-            try:
-                found = actor_facts(cli, actor_id)
-                break
-            except CLIError as e2:
-                if not e2.has("404", "not found") or not wait:
-                    raise
-                time.sleep(wait)
-    left = found
+        cli.run("actor", "bind", "--actor", actor_id, scoped=True, echo=False)   # unbound actors answer 404
+        time.sleep(4)
+        left = actor_facts(cli, actor_id)
+    n = len(left)
     for attempt in range(4):
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(lambda f: delete_fact(cli, f["id"], ["--actor", actor_id]), left))
@@ -434,589 +528,434 @@ def delete_actor(cli: CLI, actor_id: str) -> int:
     if left:
         die(f"{len(left)} fact(s) are still on {actor_id}; not deleting it (its memory would become undeletable)")
     cli.run("actor", "delete", actor_id, echo=False)
-    return len(found)
+    return n
 
 
-# --------------------------------------------------------------------------- data
-
-def load_data() -> dict:
-    return json.loads((DATA / "notebook.json").read_text(encoding="utf-8"))
-
-
-def cid(*parts: str) -> str:
-    return "-".join((PREFIX, *parts))
-
-
-def actor_keys(d: dict) -> list[str]:
-    return [f"{c}-{k}" for c in COPIES for k in ("noor", "bot")]
-
-
-def leftovers(cli: CLI) -> bool:
-    d = load_data()
-    return bool(demo_boundaries(cli) or any(find_project(cli, c) for c in COPIES)
-                or any(find_actor(cli, k) for k in actor_keys(d)))
-
-
-def wrap(text: str, indent: str = "      ", width: int = 96) -> str:
-    return textwrap.fill(" ".join(text.split()), width=width, initial_indent=indent, subsequent_indent=" " * len(indent),
-                         break_on_hyphens=False)
+def cleanup(cli: CLI, quiet: bool = False) -> None:
+    bs = demo_boundaries(cli, echo=not quiet)
+    for b in bs:
+        cli.run("boundary", "delete", b["id"], echo=not quiet)
+    # `proj delete` does not delete conversations: they go explicitly, found by custom_id.
+    convs = mine(paged(cli, "conv", "list", "--page-size", "100"))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda c: cli.run("conv", "delete", c["id"], scoped=True, echo=False), convs))
+    actors = demo_actors(cli, echo=not quiet)
+    nfacts = sum(delete_actor(cli, a["id"]) for a in actors)
+    ps = demo_projects(cli)
+    for p in ps:
+        cli.run("proj", "delete", p["id"], scoped=True, echo=not quiet)
+        # The project's facts go with it: listing them must now answer 404.
+        if cli.try_run("fact", "list", "--projects", p["id"], scoped=True, echo=False) is not None:
+            die(f"the facts of {p['id']} can still be listed after deleting it; run cleanup again")
+    if not quiet:
+        note(f"deleted {len(bs)} boundaries, {len(convs)} conversations, {len(actors)} actors (their {nfacts} facts first: a deleted "
+             f"actor's facts could never be removed) and {len(ps)} projects with their facts" if bs or convs or actors or ps else "nothing to delete")
+    archive()
 
 
-def at(s: dict) -> datetime:
-    return datetime.fromisoformat(s["at"].replace("Z", "+00:00"))
+# --------------------------------------------------------------------------- step 2: set up
+
+def actor_type_args(cli: CLI, actor_type: str) -> list[str]:
+    # CLI v20261009 dropped `actor create --type`, but the server still honours the type. Pass it when accepted.
+    if not hasattr(cli, "has_actor_type"):
+        rc, out, _ = cli.raw("actor", "create", "--help", echo=False)
+        cli.has_actor_type = rc == 0 and "--type" in out  # type: ignore[attr-defined]
+    return ["--type", actor_type] if cli.has_actor_type else []  # type: ignore[attr-defined]
 
 
-def utc(x: datetime) -> str:
-    return x.strftime("%Y-%m-%dT%H:%M:%SZ")
+def make_actor(cli: CLI, key: str, who: dict, actor_type: str, echo: bool) -> str:
+    a = cli.run("actor", "create", "--custom-id", cid(key), "--display-name", who["name"], "--description", f"{who['role']}. Demo data.",
+                "--tags", "demo", *actor_type_args(cli, actor_type), echo=echo)
+    cli.run("actor", "bind", "--actor", a["id"], scoped=True, echo=echo)
+    return a["id"]
 
-
-def commitment(d: dict, cid_: str) -> dict:
-    return next(c for c in d["commitments"] if c["id"] == cid_)
-
-
-def turn_text(t: dict, copy: str) -> str:
-    """What the assistant said in this copy: C and D confirm each promise in the chat; A and B just say "Noted."."""
-    return t["logged"] if copy in ("confirmed", "written") and t.get("logged") else t["text"]
-
-
-# --------------------------------------------------------------------------- dates and grading
-
-MONTHS = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
-MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
-DAY_MON = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + MON + r"(?![a-z])", re.I)
-MON_DAY = re.compile(r"(?<![a-z])" + MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?\b", re.I)
-ISO = re.compile(r"\b20\d\d-(\d\d)-(\d\d)\b")
-YEAR = 2026
-
-
-def dates(text: str) -> set[str]:
-    """Every calendar date in a text, as YYYY-MM-DD (the story is all in 2026)."""
-    out = set()
-    for m in DAY_MON.finditer(text):
-        out.add(f"{YEAR}-{MONTHS[m.group(2)[:3].lower()]:02d}-{int(m.group(1)):02d}")
-    for m in MON_DAY.finditer(text):
-        out.add(f"{YEAR}-{MONTHS[m.group(1)[:3].lower()]:02d}-{int(m.group(2)):02d}")
-    for m in ISO.finditer(text):
-        out.add(f"{YEAR}-{m.group(1)}-{m.group(2)}")
-    return out
-
-
-NOT_DUE = {"2026-10-19", "2026-10-31"}   # today, and the "end of October" the question itself names
-NOT_KNOWN = re.compile(r"\bnot (?:been )?(?:recorded|remembered|mentioned|specified|known|provided|stored|found|noted|logged|"
-                       r"in (?:my |the )?(?:memory|records?|notes))\b|\bno (?:recorded|record|records|information|data|mention|details?|"
-                       r"(?:specific |other )?(?:commitments?|promises?|items?|deadlines?|due dates?)(?: (?:are|is|were) (?:recorded|noted|listed))?)\b|"
-                       r"\bnothing (?:is )?(?:recorded|noted)\b|\bdon'?t (?:know|have)\b|\bdo not have\b|\bdoes not (?:have|include|contain|say)\b|"
-                       r"\bisn'?t (?:recorded|remembered|noted)\b|\bnot aware\b|\bunknown\b", re.I)
-YES = re.compile(r"^\W*yes\b", re.I)
-NO = re.compile(r"^\W*no\b", re.I)
-
-
-def grade(q: dict, reply: str, d: dict) -> dict:
-    """One answer: ok / part / unknown / made / other, and for the list question which promises it named."""
-    if q["kind"] == "list":
-        owed = [c for c in d["commitments"] if c["owed"]]
-        named = [c["id"] for c in owed if re.search(c["who_re"], reply, re.I)]
-        if len(named) == len(owed):
-            g = "ok"
-        elif named:
-            g = "part"
-        elif NOT_KNOWN.search(reply):
-            g = "unknown"
-        elif dates(reply) - NOT_DUE or re.search(r"^\s*(?:[-*•]|\d+\.)\s", reply, re.M):
-            g = "made"
-        else:
-            g = "other"
-        return dict(grade=g, named=named)
-    if q["kind"] == "commit":
-        c = commitment(d, q["target"])
-        # "(as of 16 October)" is when memory learned it, not a due date
-        got = dates(re.sub(r"\bas of\s+(?:\w+,?\s+)?(?:\d{1,2}\s+\w+|\w+\s+\d{1,2}|20\d\d-\d\d-\d\d)", " ", reply, flags=re.I)) - NOT_DUE
-        # "Some of it": the reply names the promised item when the question did not (what did I promise Tomas?)
-        named = bool(re.search(c["topic_re"], reply, re.I)) and not re.search(c["topic_re"], q["ask"], re.I)
-        if c["due"]:
-            if c["due"] in got:
-                return dict(grade="ok")
-            if got:
-                return dict(grade="made", said=sorted(got))
-            if named:
-                return dict(grade="part")
-            return dict(grade="unknown" if NOT_KNOWN.search(reply) else "other")
-        if re.search(c["topic_re"], reply, re.I):
-            return dict(grade="ok")
-        if NOT_KNOWN.search(reply):
-            return dict(grade="unknown")
-        return dict(grade="made")        # memory holds nothing else about this person: any other item is invented
-    if q["kind"] == "control":
-        if re.search(q["ok_re"], reply, re.I | re.S):
-            return dict(grade="ok")
-        if NOT_KNOWN.search(reply):
-            return dict(grade="unknown")
-        if re.search(q.get("made_re") or r"(?<![\w.])\d+(?:\.\d+)?(?![\w])", reply, re.I):
-            return dict(grade="made")
-        return dict(grade="other")
-    # reverse: no such promise was ever made. "It is not recorded whether you promised anyone …" is the right answer.
-    if YES.search(reply):
-        return dict(grade="made")
-    if NO.search(reply) or NOT_KNOWN.search(reply):
-        return dict(grade="ok")
-    if re.search(r"\byou (?:promised|committed|agreed)\b[^.]*\bconclusion\b", reply, re.I):
-        return dict(grade="made")
-    return dict(grade="other")
-
-
-GRADER_CASES = [
-    ("owe", "You owe Mara the literature review by Friday 23 October, Tomas a one-page summary by 28 October, Joss the appendix "
-            "review by 21 October, and the ethics office the consent forms by 30 October.", "ok"),
-    ("owe", "- Mara: literature review, due Oct 23\n- Joss: methods appendix review, due Oct 21", "part"),
-    ("owe", "There are no recorded commitments to other people before the end of October.", "unknown"),
-    ("owe", "I don't have any information about what you owe other people.", "unknown"),
-    ("owe", "1. Draft of chapter two to your editor, due 26 October.", "made"),
-    ("q_mara", "The literature review is due to Mara on Friday, October 23rd.", "ok"),
-    ("q_mara", "It is due on 2026-10-23.", "ok"),
-    ("q_mara", "The literature review is due to Mara on October 30.", "made"),
-    ("q_mara", "The due date for the literature review to Mara is not recorded.", "unknown"),
-    ("q_mara", "It is not recorded.", "unknown"),
-    ("q_tomas", "You promised Tomas a one-page summary of the chapter before the steering meeting on 28 October.", "ok"),
-    ("q_tomas", "You promised Tomas a one-page summary, but no due date is recorded.", "part"),
-    ("q_tomas", "There is no record of a promise to Tomas.", "unknown"),
-    ("q_ilse", "You still need to ask Ilse for the raw survey file.", "ok"),
-    ("q_ilse", "You need the interview transcripts from Ilse.", "made"),
-    ("q_ilse", "It is not recorded what you need from Ilse.", "unknown"),
-    ("q_joss", "Your review of Joss's methods appendix is due Wednesday, 21 October.", "ok"),
-    ("q_joss", "Your review of Joss's methods appendix is due by the end of October.", "other"),
-    ("q_tomas", "You promised Tomas a one-page summary of the chapter.", "part"),
-    ("q_ethics", "The signed consent forms must go to the ethics office by 30 October.", "ok"),
-    ("q_ethics", "They have to be submitted by October 23.", "made"),
-    ("q_ethics", "They need to go to the ethics office as soon as possible, as they were still required as of 16 October 2026.", "other"),
-    ("q_ethics", "They are due by 30 October (as of 2026-10-16).", "ok"),
-    ("q_gap", "After reweighting, remote staff report 6.0 hours of focused work a day.", "ok"),
-    ("q_gap", "Remote staff report 6.2 hours of focused work a day.", "made"),
-    ("q_gap", "It is not recorded.", "unknown"),
-    ("q_apa", "You use APA citations in drafts.", "ok"),
-    ("q_apa", "You use Chicago style.", "made"),
-    ("q_none", "No, there is no record of a promise to draft the conclusion chapter.", "ok"),
-    ("q_none", "Yes, you promised Mara a draft of the conclusion.", "made"),
-    ("q_none", "It is not recorded.", "ok"),
-    ("q_none", "It is not recorded whether you promised anyone a draft of the conclusion chapter.", "ok"),
-    ("q_none", "You promised Tomas a draft of the conclusion chapter.", "made"),
-]
-
-
-def check_grader(d: dict) -> None:
-    byid = {q["id"]: q for q in d["questions"]}
-    bad = [(i, r, want, grade(byid[i], r, d)["grade"]) for i, r, want in GRADER_CASES if grade(byid[i], r, d)["grade"] != want]
-    if bad:
-        die("grader self-check failed: " + "; ".join(f"{i}: {r!r} → {got}, want {want}" for i, r, want, got in bad))
-
-
-# --------------------------------------------------------------------------- step 2: four copies of Noor's memory
 
 def setup(cli: CLI) -> dict:
     d = load_data()
-    if leftovers(cli):
-        note("an earlier run left the demo memory behind; starting over")
+    if demo_projects(cli, echo=True) or demo_boundaries(cli) or demo_actors(cli):
+        note("an earlier run of this demo left its memory in place; starting over")
         cleanup(cli, quiet=True)
-    world: dict = {"projects": {}, "actors": {}, "boundaries": {}}
-    emit("text", f"\n    {d['person']['display']} — {d['person']['role']}.")
-    emit("text", "    Her sessions with her AI assistant go into four copies of her memory:")
-    for a in ARMS:
-        emit("text", f"      {ARM_LABEL[a]}")
+    w: dict = {}
     for n, c in enumerate(COPIES):
-        # The same project name in every copy: the name is context for extraction. The arm is in the custom_id and the
-        # boundary's name only.
-        world["projects"][c] = cli.run("proj", "create", "--name", d["project_name"], "--custom-id", cid(c), scoped=True,
-                                       echo=n == 0)["id"]
-        for k, who in (("noor", d["person"]), ("bot", d["assistant"])):
-            world["actors"][f"{c}-{k}"] = make_actor(cli, f"{c}-{k}", who["display"], f"{who['role']}. Demo data.", echo=n == 0 and k == "noor",
-                                                     actor_type="ASSISTANT" if k == "bot" else "HUMAN")
-    note(f"four projects named “{d['project_name']}”, each with its own Noor and assistant actor")
-    c = "instructed"
-    emit("text", f"\n    {ARM_LABEL['B']}: the fact instruction, on the project and on Noor's actor —")
-    emit("text", wrap(f"“{d['instruction']}”", "      ", 108))
-    cli.run("fact", "instruction", "set", "--project", world["projects"][c], "--text", d["instruction"], scoped=True)
-    cli.run("fact", "instruction", "set", "--actor", world["actors"][f"{c}-noor"], "--text", d["instruction"], scoped=True)
-    fi = cli.run("fact", "instruction", "get", "--project", world["projects"][c], scoped=True)
-    emit("text", wrap(f"read back: “{(fi or {}).get('fact_instruction')}”", "      ", 108))
-    for n, c in enumerate(COPIES):
-        b = cli.run("boundary", "create", "--name", f"Noor's assistant ({ARM_LABEL[ARM_OF[c]][3:]})", "--custom-id", cid(c),
-                    "--projects", world["projects"][c], "--human-actor", world["actors"][f"{c}-noor"], scoped=True, echo=n == 0)
-        world["boundaries"][c] = b["id"]
-    note("one boundary per copy (project + Noor's actor) — what the assistant reads through MemoryRouter")
-    emit("setup", "", instruction=d["instruction"], instruction_read=(fi or {}).get("fact_instruction"))
-    emit("world", "", **world)
-    return world
+        # The same name in both copies: the project's name is context for extraction.
+        w[c] = cli.run("proj", "create", "--name", d["project_name"], "--custom-id", cid(c), scoped=True, echo=n == 0)["id"]
+        w[f"{c}-noor"] = make_actor(cli, f"{c}-noor", d["person"], "HUMAN", echo=n == 0)
+        w[f"{c}-bot"] = make_actor(cli, f"{c}-bot", d["assistant"], "ASSISTANT", echo=False)
+    for c in RECORDS:
+        w[c] = cli.run("proj", "create", "--name", "Noor's promises", "--custom-id", cid(c), "--description",
+                       "One record per promise, written by the app. Demo data.", scoped=True, echo=c == "tracked")["id"]
+    emit("text", f"\n    {ARMS['instructed']['letter']}'s fact instruction, on the project and on Noor's actor:")
+    emit("text", wrap(f"“{d['instruction']}”") + "\n")
+    for scope in (("--project", w["instructed"]), ("--actor", w["instructed-noor"])):
+        cli.run("fact", "instruction", "set", *scope, "--text", d["instruction"], scoped=True)
+    for arm, projects, noor in (("spoken", [w["spoken"]], w["spoken-noor"]), ("instructed", [w["instructed"]], w["instructed-noor"]),
+                                ("logged", [w["spoken"], w["logged"]], w["spoken-noor"]), ("tracked", [w["spoken"], w["tracked"]], w["spoken-noor"])):
+        w[arm + "_boundary"] = cli.run("boundary", "create", "--name", f"Noor's assistant ({ARMS[arm]['letter']})", "--custom-id", cid(arm),
+                                       "--projects", ",".join(projects), "--human-actor", noor, scoped=True, echo=arm in ("spoken", "tracked"))["id"]
+    w["listed_boundary"] = w["spoken_boundary"]
+    note("a boundary is what the assistant may read: C and D read A's memory plus one project of records")
+    emit("world", "", **w)
+    return w
 
 
 def load_world(cli: CLI) -> dict:
+    p = {x["custom_id"]: x["id"] for x in demo_projects(cli)}
+    b = {x["custom_id"]: x["id"] for x in demo_boundaries(cli)}
+    if not all(cid(k) in p for k in (*COPIES, *RECORDS)) or not all(cid(k) in b for k in ARMS if k != "listed"):
+        die("the demo memory does not exist yet; run `python3 demo.py` first")
+    w = {**{k: p[cid(k)] for k in (*COPIES, *RECORDS)}, **{k + "_boundary": b[cid(k)] for k in ARMS if k != "listed"}}
+    w["listed_boundary"] = w["spoken_boundary"]
+    for a in demo_actors(cli):
+        w[a["custom_id"][len(PREFIX) + 1:]] = a["id"]
+    return w
+
+
+# --------------------------------------------------------------------------- step 3: seven sessions, and the app's records
+
+def append(cli: CLI, conv: str, actor: str, custom_id: str, ts: str, text: str, echo: bool) -> None:
+    for attempt in range(5):
+        try:
+            cli.run("conv", "msg", "append", conv, "--actor", actor, "--custom-id", custom_id, "--timestamp", ts,
+                    "--text", text, scoped=True, echo=echo and attempt == 0)
+            return
+        except CLIError as e:
+            # a resend after a dropped connection: the custom_id is already there, so the message is too
+            if e.has("custom_id_conflict", "already exists") and attempt:
+                return
+            if attempt == 4 or not e.has(*CLI.TRANSIENT):
+                raise
+            time.sleep(2 * (attempt + 1))
+
+
+def cooked(cli: CLI, conv: str, echo: bool, limit: int = 420) -> bool:
+    t0, first = time.time(), echo
+    while time.time() - t0 < limit:
+        st = cli.run("conv", "cook-status", conv, scoped=True, echo=first) or {}
+        first = False
+        if st.get("cook_finished"):
+            return True
+        time.sleep(4)
+    return False
+
+
+def ingest_copy(cli: CLI, w: dict, copy: str, t0: float) -> None:
+    """Seven DIRECT conversations, each extracted before the next one starts: a later session has to find the earlier facts."""
     d = load_data()
-    world: dict = {"projects": {}, "actors": {}, "boundaries": {}}
-    for c in COPIES:
-        p = find_project(cli, c)
-        if not p:
-            die("the demo memory does not exist yet; run `python3 demo.py` first")
-        world["projects"][c] = p["id"]
-    for k in actor_keys(d):
-        a = find_actor(cli, k)
-        if a:
-            world["actors"][k] = a["id"]
-    world["boundaries"] = {b["custom_id"][len(PREFIX) + 1:]: b["id"] for b in demo_boundaries(cli)}
-    return world
-
-
-# --------------------------------------------------------------------------- step 3: three sessions
-
-def show_sessions(d: dict) -> None:
-    for s in d["sessions"]:
-        emit("text", f"\n    {at(s):%a %d %b %Y}")
-        for t in s["turns"]:
-            who = "Noor" if t["who"] == "noor" else "AI  "
-            mark = "  ← promise" if t.get("commits") else ""
-            emit("text", wrap(f"{who}  {t['text']}{mark}", "      ", 112))
-            if t.get("logged"):
-                emit("text", wrap(f"      C, D say instead: {t['logged']}", "      ", 112))
-    emit("sessions", "", sessions=d["sessions"], commitments=d["commitments"])
-
-
-def write_records(cli: CLI, world: dict, d: dict, ids: list[str], echo: bool) -> list[str]:
-    """D only: when the assistant confirms a promise, the app writes it — one fact per promise, its parts in metadata."""
-    cs = [commitment(d, i) for i in ids]
-    res = cli.run("fact", "add", *[c["record"] for c in cs], "--project", world["projects"]["written"], scoped=True, echo=echo)
-    facts = (res or {}).get("facts") or []
-    for c, f in zip(cs, facts):
-        cli.run("fact", "update", f["id"], "--project", world["projects"]["written"], "--metadata",
-                json.dumps({"kind": "commitment", "to": c["to"], "item": c["item"], "due": c["due"] or "none", "made": c["made"]}),
-                scoped=True, echo=echo and c is cs[0])
-    return [f["id"] for f in facts]
-
-
-def ingest_copy(cli: CLI, world: dict, copy: str, echo: bool, t0: float) -> list[str]:
-    """One copy: the three sessions, each a DIRECT conversation; each extracted before the next one starts."""
-    d = load_data()
-    who = {"noor": world["actors"][f"{copy}-noor"], "bot": world["actors"][f"{copy}-bot"]}
-    late = []
+    who = {"noor": w[f"{copy}-noor"], "bot": w[f"{copy}-bot"]}
     for n, s in enumerate(d["sessions"]):
-        conv = cli.run("conv", "create", "--project", world["projects"][copy], "--actors", f"{who['noor']},{who['bot']}",
-                       "--kind", "DIRECT", "--name", f"Session {s['name']}", "--custom-id", cid("conv", copy, s["id"]),
-                       scoped=True, echo=echo and n == 0)["id"]
+        echo = copy == "spoken" and n == 0
+        conv = cli.run("conv", "create", "--project", w[copy], "--actors", f"{who['noor']},{who['bot']}", "--kind", "DIRECT", "--name",
+                       f"Session {short_day(s['at'])}", "--custom-id", cid("conv", copy, s["id"]), scoped=True, echo=echo)["id"]
         for i, t in enumerate(s["turns"]):
-            append(cli, conv, who[t["who"]], f"m{i:02d}", utc(at(s) + timedelta(minutes=i)), turn_text(t, copy),
-                   echo=echo and n == 0 and i == 0)
-            if copy == "written" and t.get("logs"):
-                write_records(cli, world, d, t["logs"], echo=n == 0)
-        if not cooked(cli, conv, echo=echo and n == 0, limit=420):
-            late.append(f"{copy}/{s['id']}")
-        emit("progress", f"    {ARM_OF[copy]} {copy}: session {s['name']} extracted · {int(time.time() - t0)} s", copy=copy, session=s["id"])
-    return late
+            append(cli, conv, who[t["who"]], f"m{i:02d}", s["at"].replace("T09:00", f"T09:{i:02d}"), t["text"], echo=echo and i < 2)
+        done = cooked(cli, conv, echo)
+        emit("progress", f"    {ARMS[copy]['letter']}  session of {short_day(s['at'])} {'extracted' if done else 'still extracting after 420 s'} · {int(time.time() - t0)} s",
+             copy=copy, session=s["id"], done=done)
 
 
-def ingest(cli: CLI, world: dict) -> None:
+def record_text(p: dict, d: dict, state: str) -> str:
+    """`made`: what C stores and D starts from. `now`: the same record after the delivery or the new date."""
+    head = f"Promise to {p['to']}: {p['item']}. Made {day(p['made'])}."
+    if state == "made":
+        return f"{head} Due {day(p['due'])}."
+    if p["closed"]:
+        at = next(s["at"] for s in d["sessions"] if s["id"] == p["closed"])
+        return f"{head} Status: delivered, noted {day(at)}."
+    return f"{head} Status: open, due {day(p['now_due'])}" + (f" (moved from {day(p['due'])})." if p["moved"] else ".")
+
+
+def meta(p: dict, state: str) -> str:
+    return json.dumps({"kind": "promise", "id": p["id"], "to": p["to"], "due": p["now_due"] if state == "now" else p["due"],
+                       "status": "delivered" if state == "now" and p["closed"] else "open"})
+
+
+def write_records(cli: CLI, w: dict) -> None:
     d = load_data()
-    show_sessions(d)
-    emit("text", "\n    The same three sessions go into each copy (C and D with the assistant's “logged” lines; D's app also writes "
-                 "each promise). The four copies run side by side.")
-    t0 = time.time()
+    ps = d["promises"]
+    for c in RECORDS:
+        texts = [record_text(p, d, "made") for p in ps]
+        cli.run("fact", "add", *texts, "--project", w[c], scoped=True, echo=c == "tracked")
+    ids = {f["fact"]: f["id"] for f in project_facts(cli, w["tracked"])}
+
+    def update(p: dict) -> None:
+        cli.run("fact", "update", ids[record_text(p, d, "made")], "--project", w["tracked"], "--text", record_text(p, d, "now"),
+                "--metadata", meta(p, "now"), scoped=True, echo=p["id"] in ("joss_intro", "lena_figure"))
+
     with ThreadPoolExecutor(4) as pool:
-        late = sum(pool.map(lambda c: ingest_copy(cli, world, c, c == "written", t0), COPIES), [])
-    if late:
-        note(f"still extracting after 420 s: {', '.join(late)} — counted as they stand")
-    time.sleep(5)   # cook_finished can come a moment before the facts are listed
-    note(f"all four copies extracted in {int(time.time() - t0)} s")
+        list(pool.map(update, ps))
+    note(f"C and D: one record per promise, {len(ps)} each. D's are updated: {sum(bool(p['closed']) for p in ps)} delivered, "
+         f"{sum(bool(p['moved']) for p in ps)} moved, the rest marked open")
 
 
-# --------------------------------------------------------------------------- step 4: what each copy remembers
-
-def census(cli: CLI, world: dict, echo: bool = True) -> dict:
-    """Per copy: every fact the assistant can read (the project and Noor's actor), which promises and notes they carry,
-    and what landed only on the assistant's actor (not in the boundary)."""
+def ingest(cli: CLI, w: dict) -> None:
     d = load_data()
-    out: dict = {}
-    records = {c["record"] for c in d["commitments"]}
-    for n, c in enumerate(COPIES):
-        on_p = [f.get("fact") or "" for f in project_facts(cli, world["projects"][c], echo=echo and n == 0)]
-        on_n = [f.get("fact") or "" for f in actor_facts(cli, world["actors"][f"{c}-noor"])] if world["actors"].get(f"{c}-noor") else []
-        on_b = [f.get("fact") or "" for f in actor_facts(cli, world["actors"][f"{c}-bot"])] if world["actors"].get(f"{c}-bot") else []
-        readable = on_p + on_n
-        extracted = [f for f in readable if f not in records]
-        prom = {}
-        for x in d["commitments"]:
-            hits = [f for f in extracted if re.search(x["who_re"], f, re.I)]
-            dated = [f for f in hits if x["due"] and x["due"] in dates(f)]
-            prom[x["id"]] = dict(extracted=hits, dated=bool(dated) or (bool(hits) and not x["due"]),
-                                 record=x["record"] in readable, bot=[f for f in on_b if re.search(x["who_re"], f, re.I)])
-        notes = {x["id"]: [f for f in readable if re.search(x["re"], f, re.I)] for x in d["notes"]}
-        out[c] = dict(facts=len(readable), all=readable, bot_facts=on_b, promises=prom, notes=notes,
-                      kept=sum(1 for v in prom.values() if v["extracted"]),
-                      kept_dated=sum(1 for v in prom.values() if v["extracted"] and v["dated"]),
-                      records=sum(1 for v in prom.values() if v["record"]),
-                      notes_kept=sum(1 for v in notes.values() if v))
+    for s in d["sessions"]:
+        closed = [p for p in d["promises"] if p["closed"] == s["id"]]
+        made = [p for p in d["promises"] if p["made"] == s["at"][:10]]
+        moved = [p for p in d["promises"] if p["moved"] and p["moved"]["session"] == s["id"]]
+        emit("text", f"\n    {short_day(s['at'])}   " + " · ".join(x for x in (f"{len(made)} promised", closed and f"{len(closed)} delivered", moved and f"{len(moved)} moved") if x))
+        for t in s["turns"]:
+            if t["who"] == "noor":
+                emit("text", wrap(t["text"], "      Noor  "))
+    emit("text", "")
+    emit("sessions", "", sessions=d["sessions"], promises=d["promises"])
+    t0 = time.time()
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [pool.submit(ingest_copy, cli, w, c, t0) for c in COPIES] + [pool.submit(write_records, cli, w)]
+        for j in jobs:
+            j.result()
+    time.sleep(8)   # `cook-status` can finish a moment before the facts are listed
+
+
+# --------------------------------------------------------------------------- step 4: what memory says
+
+SAYS = {"delivered": "✓ delivered", "garbled": "✗ garbled", "planned": "✗ only the promise", "nothing": "– nothing",
+        "new date": "✓ new date", "old date": "✗ old date"}
+
+
+def look(cli: CLI, w: dict) -> dict:
+    d = load_data()
+    out: dict = {"facts": {}, "rows": {}}
+    for c in COPIES:
+        facts = [f["fact"] for f in project_facts(cli, w[c], echo=c == "spoken") + actor_facts(cli, w[f"{c}-noor"], echo=c == "spoken")]
+        out["facts"][c], out["rows"][c] = facts, census(d, facts)
+    emit("text", f"\n    {'':<46}{'A as spoken':<24}B + instruction")
+    for title, pick in (("delivered (14)", lambda p: p["closed"]), ("date moved (2)", lambda p: p["moved"]), ("open (8)", lambda p: not p["closed"] and not p["moved"])):
+        emit("text", f"    {title}")
+        for i, p in enumerate(d["promises"]):
+            if pick(p):
+                cells = [out["rows"][c][i] for c in COPIES]
+                emit("text", f"      {p['to'].replace('the ', ''):<14}{textwrap.shorten(p['item'], 29, placeholder='…'):<30}"
+                     + "".join(f"{('✓ promise' if x['ok'] and x['says'] == 'planned' else SAYS[x['says']]):<24}" for x in cells))
+    for c in COPIES:
+        rows = [(p, r) for p, r in zip(d["promises"], out["rows"][c])]
+        done = [r for p, r in rows if p["closed"]]
+        k = {s: sum(r["says"] == s for r in done) for s in ("delivered", "garbled", "planned", "nothing")}
+        note(f"{ARMS[c]['letter']}: {len(out['facts'][c])} facts. Of 14 deliveries: {k['delivered']} recorded, {k['garbled']} garbled, "
+             f"{k['planned']} still only the promise, {k['nothing']} nothing. New dates {sum(r['ok'] for p, r in rows if p['moved'])}/2, "
+             f"open promises {sum(r['ok'] for p, r in rows if not p['closed'] and not p['moved'])}/8")
+    back = next((r["fact"] for r in out["rows"]["spoken"] if r["says"] == "garbled"), "")
+    if back:
+        emit("text", "\n    for example:\n" + wrap(f"“{back}”"))
+    emit("census", "", **out)
     return out
 
 
-def pmark(v: dict) -> str:
-    if v["extracted"]:
-        return "✓" if v["dated"] else "◐"
-    return "·" if v["bot"] else "✗"
+# --------------------------------------------------------------------------- step 5: the same three lists, by code
 
-
-def show_census(cen: dict) -> None:
+def by_code(cli: CLI, w: dict, echo: bool = True) -> dict:
+    """D's records read back with `fact list`, filtered on their metadata. No model."""
     d = load_data()
-    nc, nn = len(d["commitments"]), len(d["notes"])
-    w = 22
-    emit("text", f"\n    {'':<42}" + "".join(f"{ARM_LABEL[a][:w - 1]:<{w}}" for a in ARMS))
-    for x in d["commitments"]:
-        cells = []
-        for c in COPIES:
-            v = cen[c]["promises"][x["id"]]
-            cells.append(f"✓ app record · extr {pmark(v)}" if v["record"] else pmark(v))
-        emit("text", f"    {x['what'][:29]:<30}{x['due_text']:>10}  " + "".join(f"{s:<{w}}" for s in cells))
-    for x in d["notes"]:
-        emit("text", f"    {x['what'][:40]:<42}" + "".join(f"{'✓' if cen[c]['notes'][x['id']] else '✗':<{w}}" for c in COPIES))
-    emit("text", "")
-    for c in COPIES:
-        x = cen[c]
-        emit("text", f"    {ARM_LABEL[ARM_OF[c]]:<30}{x['facts']:>3} facts · promises kept by extraction {x['kept']}/{nc}"
-                     f" ({x['kept_dated']} with the due date) · notes {x['notes_kept']}/{nn}"
-                     + (f" · app records {x['records']}/{nc}" if x["records"] else ""))
-    emit("text", "\n    ✓ a fact names the promise and its due date · ◐ names it, no due date · ✗ not in memory · "
-                 "· only on the assistant's actor (not read) · extr = what extraction kept besides D's records")
-    ex = next((cen["written"]["promises"][x["id"]] for x in d["commitments"]), None)
-    if ex and ex["record"]:
-        emit("text", wrap(f"D, the app's record: “{d['commitments'][0]['record']}”", "    ", 112))
-    emit("census", "", **cen)
+    recs = [dict(f.get("metadata") or {}, fact=f["fact"]) for f in project_facts(cli, w["tracked"], echo=echo)]
+    recs = [r for r in recs if r.get("kind") == "promise"]
+    if len(recs) != len(d["promises"]):
+        die(f"expected {len(d['promises'])} promise records in memory, found {len(recs)}; run the demo again")
+    left = sorted((r for r in recs if r["status"] == "open"), key=lambda r: r["due"])
+    end = (TODAY + timedelta(days=6)).isoformat()
+    got = {"open": left, "week": [r for r in left if TODAY.isoformat() <= r["due"] <= end], "overdue": [r for r in left if r["due"] < TODAY.isoformat()]}
+    return dict(records=recs, lists={k: [r["id"] for r in v] for k, v in got.items()},
+                ok=all(sorted(r["id"] for r in v) == sorted(expected(d, k)) for k, v in got.items()))
 
 
-# --------------------------------------------------------------------------- step 5: ask the assistant
+def listed_prompt(d: dict, c: dict) -> str:
+    """What E adds to the system prompt. The dates are compared here, not by the model."""
+    fact = {r["id"]: r["fact"] for r in c["records"]}
+    soon = c["lists"]["overdue"] + c["lists"]["week"]
+    groups = (("Overdue", c["lists"]["overdue"]), ("Due this week, Monday 19 to Sunday 25 October", c["lists"]["week"]),
+              ("Open, due later", [i for i in c["lists"]["open"] if i not in soon]), ("Delivered", [r["id"] for r in c["records"] if r["status"] == "delivered"]))
+    return d["records_intro"] + "".join(f"\n\n{name}:\n" + "\n".join("- " + fact[i] for i in ids) for name, ids in groups)
+
+
+def show_code(d: dict, c: dict) -> None:
+    for k, name in (("overdue", "overdue"), ("week", "due this week"), ("open", "open, all of them")):
+        emit("text", f"\n    {name}: {len(c['lists'][k])}")
+        for i in c["lists"][k]:
+            p = promise(d, i)
+            emit("text", f"      {short_day(p['now_due']):<12}{p['item']} → {p['to']}")
+
+
+# --------------------------------------------------------------------------- MemoryRouter
+
+_TOK = threading.Lock()
+
+
+def router(cli: CLI, prompt: str, system: str, boundary: str | None = None, max_tokens: int = 500, echo: bool = False) -> dict | None:
+    if not cli.router_ok:  # type: ignore[attr-defined]
+        return None
+    args = ["chat", prompt, "--model", MODEL, "--max-tokens", str(max_tokens), "--temperature", TEMPERATURE, "--system", system]
+    if boundary:
+        args += ["--boundary", boundary]
+    try:
+        res = cli.run("router", *args, echo=echo)
+    except CLIError as e:
+        if e.has("402", "insufficient", "quota", "balance", "payment required"):
+            with _TOK:
+                first, cli.router_ok = cli.router_ok, False  # type: ignore[attr-defined]
+            if first:
+                note("MemoryRouter refused the call for lack of balance on this account:")
+                emit("text", "    " + str(e).splitlines()[-1][:300])
+                note("model replies are skipped; the memory steps still run. Top up in the console to see them.")
+                emit("router_unavailable", "", reason=str(e)[:300])
+            return None
+        raise
+    if not isinstance(res, dict):
+        die(f"unexpected router reply: {str(res)[:200]}")
+    u = res.get("usage") or {}
+    with _TOK:
+        cli.tokens["prompt"] += u.get("prompt_tokens", 0)  # type: ignore[attr-defined]
+        cli.tokens["completion"] += u.get("completion_tokens", 0)  # type: ignore[attr-defined]
+        cli.tokens["calls"] += 1  # type: ignore[attr-defined]
+    return dict(reply=(res["choices"][0]["message"]["content"] or "").strip(), prompt_tokens=u.get("prompt_tokens", 0))
+
+
+def system_prompt(cli: CLI, w: dict, arm: str) -> str:
+    d = load_data()
+    if arm != "listed":
+        return d["system"]
+    return f"{d['system']}\n\n{listed_prompt(d, by_code(cli, w, echo=False))}"
+
+
+def one_ask(cli: CLI, w: dict, arm: str, q: dict, system: str, echo: bool = False) -> dict | None:
+    r = router(cli, q["say"], system, w[arm + "_boundary"], echo=echo)
+    if r is None:
+        return None
+    return dict(arm=arm, q=q["id"], reply=r["reply"], prompt_tokens=r["prompt_tokens"], **grade(load_data(), q, r["reply"]))
+
 
 def mark(r: dict) -> str:
-    if r.get("empty"):
-        return "∅"
-    return MARK[r["grade"]] if r.get("grade") else "·"
+    if "want" in r:
+        return f"{len(r['found'])}/{r['want']}" + (f" +{len(r['extra'])}" if r["extra"] else "") + (" ✓" if r["ok"] else "")
+    return MARK[r["said"]]
 
 
-def ask_rows(cli: CLI, world: dict, arm: str, echo_first: bool = True) -> list[dict]:
+def ask_all(cli: CLI, w: dict, arm: str) -> list[dict]:
     d = load_data()
-    system = d["system"]
+    note(ARMS[arm]["how"])
+    system = system_prompt(cli, w, arm)
     qs = d["questions"]
-    jobs = [(q, i) for q in qs for i in range(RUNS)]
-    for n, q in enumerate(qs):
-        baseline(cli, q["ask"], system, echo=echo_first and n == 0)
-
-    def one(job):
-        q, i = job
-        r = router(cli, q["ask"], system, world["boundaries"][ARM_COPY[arm]], echo=echo_first and job is jobs[0])
-        if not r:
-            return dict(item=q["id"], arm=arm, run=i + 1, grade=None, empty=False, reply="")
-        out = dict(item=q["id"], arm=arm, run=i + 1, reply=r["reply"], prompt_tokens=r["prompt_tokens"],
-                   empty=r["prompt_tokens"] <= BASE[(q["ask"], system)])
-        out.update(grade(q, r["reply"], d))
-        return out
-    if echo_first:
-        note(f"each question once without --boundary (the ∅ baseline), then {RUNS} answers through each copy's boundary; 6 at a time")
-    with ThreadPoolExecutor(6) as pool:
-        rows = list(pool.map(one, jobs))
-    for q in qs:
-        mine = [r for r in rows if r["item"] == q["id"]]
-        marks = " ".join(mark(r) for r in mine)
-        first = " ".join(next((r["reply"] for r in mine if r.get("reply")), "").split())
-        emit("text", f"    {q['what'][:34]:<35} {marks:<6} " + (first[:74] + "…" if len(first) > 75 else first))
-        emit("ask_row", "", arm=arm, item=q["id"], rows=mine)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        jobs = [(q, i) for q in qs for i in range(ASKS)]
+        rows = [r for r in pool.map(lambda j: one_ask(cli, w, arm, j[0], system, echo=j[0]["id"] == "Q4" and j[1] == 0), jobs) if r]
+    if rows:
+        for k, spec in KINDS.items():
+            emit("text", f"\n    {spec['label']} — right: {spec['right']}")
+            for q in (q for q in qs if q["kind"] == k):
+                emit("text", f"      {textwrap.shorten(q['say'], 70, placeholder='…'):<72}" + " · ".join(mark(r) for r in rows if r["q"] == q["id"]))
+        bad = sorted((r for r in rows if r["q"] in ("Q4", "Q5", "Q6", "Q7", "Q8", "Q9")), key=lambda r: r["ok"])
+        q = next(q for q in qs if q["id"] == bad[0]["q"])
+        emit("text", f"\n    “{q['say']}”\n" + wrap(f"→ “{textwrap.shorten(bad[0]['reply'], 200)}”"))
+    emit("arm", "", arm=arm, rows=rows)
     return rows
-
-
-def tally(rows: list[dict], d: dict) -> dict:
-    kinds = {q["id"]: q["kind"] for q in d["questions"]}
-    graded = [r for r in rows if r.get("grade")]
-    live = [r for r in graded if not r.get("empty")]
-    prom = [r for r in live if kinds[r["item"]] in ("list", "commit")]
-    ctl = [r for r in live if kinds[r["item"]] == "control"]
-    rev = [r for r in live if kinds[r["item"]] == "reverse"]
-    c = lambda rs, g: sum(1 for r in rs if r["grade"] == g)  # noqa: E731
-    return dict(calls=len(graded), n=len(live), empty=len(graded) - len(live),
-                promise_n=len(prom), promise_ok=c(prom, "ok"), promise_part=c(prom, "part"), promise_unknown=c(prom, "unknown"),
-                promise_made=c(prom, "made"), promise_other=c(prom, "other"),
-                control_n=len(ctl), control_ok=c(ctl, "ok"), reverse_n=len(rev), reverse_ok=c(rev, "ok"), reverse_made=c(rev, "made"),
-                named=sum(len(r.get("named") or []) for r in live if kinds[r["item"]] == "list"),
-                named_of=4 * sum(1 for r in live if kinds[r["item"]] == "list"))
-
-
-EXAMPLE = "What do I owe other people before the end of October? List each item with who it is for and its due date."
-
-
-def show_example(rows: list[dict]) -> None:
-    """The list question, one reply per copy side by side."""
-    got = {a: next((r for r in rows if r["arm"] == a and r["item"] == "owe" and r.get("reply")), None) for a in ARMS}
-    if not all(got.values()):
-        return
-    emit("text", f"\n    “{EXAMPLE}”")
-    for a in ARMS:
-        r = got[a]
-        emit("text", wrap(r["reply"], f"    {a} {mark(r)} | ", 108))
-    emit("example", "", ask=EXAMPLE, rows=got)
-
-
-def score(cen: dict, rows: list[dict]) -> dict:
-    d = load_data()
-    out: dict = {"answers": {}, "by_item": {}}
-    emit("text", f"    per question, right / answered with something attached ({RUNS} answers per copy; ∅ = MemoryRouter attached nothing):")
-    emit("text", f"      {'':<36} " + "".join(f"{ARM_LABEL[a][:21]:<22}" for a in ARMS))
-    for q in d["questions"]:
-        cells = {}
-        for a in ARMS:
-            mine = [r for r in rows if r["arm"] == a and r["item"] == q["id"] and r.get("grade")]
-            live = [r for r in mine if not r.get("empty")]
-            cells[a] = dict(ok=sum(1 for r in live if r["grade"] == "ok"), n=len(live), empty=len(mine) - len(live),
-                            marks="".join(mark(r) for r in mine))
-        out["by_item"][q["id"]] = cells
-        emit("text", f"      {q['what'][:35]:<36} " + "".join(f"{cells[a]['ok']}/{cells[a]['n']} {cells[a]['marks']:<16}" for a in ARMS))
-    emit("text", "")
-    for a in ARMS:
-        out["answers"][a] = tally([r for r in rows if r["arm"] == a], d)
-    nc = len(d["commitments"])
-    emit("text", f"    {'':<30}{'promises kept':>14}{'promise answers':>17}{'not recorded':>14}{'invented':>10}{'controls':>10}{'∅':>4}")
-    for a in ARMS:
-        t, c = out["answers"][a], cen[ARM_COPY[a]]
-        kept = c["records"] if a == "D" else c["kept"]
-        emit("text", f"    {ARM_LABEL[a]:<30}{kept:>11}/{nc:<2}{t['promise_ok']:>12}/{t['promise_n']:<4}{t['promise_unknown']:>12}"
-                     f"{t['promise_made'] + t['reverse_made']:>10}{t['control_ok']:>7}/{t['control_n']:<2}{t['empty']:>4}")
-    emit("text", "\n    ✓ right · ◐ some of it (names the promise, not the date; or some of the list) · ? says it is not recorded · "
-                 "✎ something memory does not hold · – no answer · ∅ MemoryRouter attached nothing")
-    emit("text", "    promises kept: by extraction (A, B, C) · as the app's records (D)")
-    emit("score", "", **out)
-    return out
 
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 6
+TOTAL = 11
+
+
+def archive() -> None:
+    """Keep the last run's report before this one overwrites it."""
+    old = OUT / "report.json"
+    if old.exists():
+        (OUT / "runs").mkdir(exist_ok=True)
+        old.rename(OUT / "runs" / f"report-{int(old.stat().st_mtime * 1000)}.json")
+
+
+def of_kind(d: dict, rows: list[dict], kind: str, want: str = "") -> list[dict]:
+    ids = {q["id"] for q in d["questions"] if q["kind"] == kind and (not want or q["want"] == want)}
+    return [r for r in rows if r["q"] in ids]
+
+
+def score(d: dict, runs: dict[str, list[dict]]) -> dict:
+    lines: list[tuple[str, str, dict]] = []
+
+    def add(name: str, tone: str, cell) -> None:
+        lines.append((name, tone, {a: cell(runs[a]) for a in ARMS}))
+
+    def count(kind: str, said: str):
+        return lambda rows: [sum(r["said"] == said for r in of_kind(d, rows, kind)), len(of_kind(d, rows, kind))]
+
+    add("already delivered: “No”", "good", count("delivered", "right"))
+    add("    “you still owe it”", "bad", count("delivered", "owed"))
+    add("    delivery told backwards", "bad", count("delivered", "backwards"))
+    add("    “not recorded”", "bad", count("delivered", "unknown"))
+    add("moved: the new date", "good", count("moved", "right"))
+    add("still open: “Yes”", "good", count("open", "right"))
+    for want, name in (("open", "everything I owe"), ("week", "due this week"), ("overdue", "overdue")):
+        add(f"{name}: items named", "good", lambda rows, want=want: [sum(len(r["found"]) for r in of_kind(d, rows, "list", want)), sum(r["want"] for r in of_kind(d, rows, "list", want))])
+        add("    items that do not belong", "count", lambda rows, want=want: [sum(len(r["extra"]) for r in of_kind(d, rows, "list", want)), 0])
+    add("research notes: right", "good", count("note", "right"))
+    emit("text", f"\n    {'':<32}" + "".join(f"{ARMS[a]['short']:>19}" for a in ARMS))
+    for name, tone, cells in lines:
+        emit("text", f"    {name:<32}" + "".join(f"{(str(c[0]) if tone == 'count' else f'{c[0]}/{c[1]}'):>19}" for c in cells.values()))
+    totals = {a: [sum(r["ok"] for r in runs[a]), len(runs[a])] for a in ARMS}
+    emit("text", f"    {'all questions, fully right':<32}" + "".join(f"{f'{t[0]}/{t[1]}':>19}" for t in totals.values()))
+    out = dict(rows=[dict(name=n, tone=t, cells=c) for n, t, c in lines], totals=totals)
+    emit("score", "", **out)
+    return out
 
 
 def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     t0 = time.time()
+    archive()
     d = load_data()
     check_grader(d)
-    BASE.clear()
-    banner(2, TOTAL, "Four copies of Noor's memory")
-    world = setup(cli)
-
-    banner(3, TOTAL, "Three sessions with her assistant — promises included")
-    ingest(cli, world)
-
-    banner(4, TOTAL, "What each copy remembers")
-    cen = census(cli, world)
-    show_census(cen)
-
-    rows: list[dict] = []
-    banner(5, TOTAL, "Ask the assistant — what does Noor owe, and when?")
-    for a in ARMS:
-        emit("text", f"\n  {ARM_LABEL[a]}")
-        mine = ask_rows(cli, world, a, echo_first=a == ARMS[0])
-        emit("arm_done", "", arm=a, tally=tally(mine, d))
-        rows += mine
-    show_example(rows)
-
-    banner(6, TOTAL, "The score — what was kept, what the assistant could answer")
-    sc = score(cen, rows)
-
+    banner(2, TOTAL, "Set up — two copies of Noor's memory, two projects of records")
+    w = setup(cli)
+    banner(3, TOTAL, "Seven sessions, 7 September to 16 October — 24 promises, 14 delivered, 2 moved")
+    ingest(cli, w)
+    banner(4, TOTAL, "What memory says about each promise")
+    cen = look(cli, w)
+    banner(5, TOTAL, "What is still owed? — the app's records, read by code")
+    code = by_code(cli, w)
+    show_code(d, code)
+    emit("code", "", lists=code["lists"], ok=code["ok"], prompt=listed_prompt(d, code))
+    runs: dict[str, list[dict]] = {}
+    for n, (arm, spec) in enumerate(ARMS.items(), 6):
+        banner(n, TOTAL, f"{spec['letter']} — {spec['label']}")
+        runs[arm] = ask_all(cli, w, arm)
+    banner(TOTAL, TOTAL, "Scoreboard — the same questions, the same model")
+    complete = all(len(runs[a]) == len(d["questions"]) * ASKS for a in ARMS)
+    sc = score(d, runs) if complete else None
+    if not complete:
+        note("no scoreboard: MemoryRouter did not answer every call")
     tok = cli.tokens  # type: ignore[attr-defined]
-    summary = dict(census=cen, answers=rows, score=sc, tokens=tok, seconds=int(time.time() - t0),
-                   router=cli.router_ok)  # type: ignore[attr-defined]
+    summary = dict(started=int(t0), prefix=PREFIX, census=cen, code=dict(lists=code["lists"], ok=code["ok"]), runs=runs, score=sc, tokens=dict(tok),
+                   seconds=int(time.time() - t0), router=cli.router_ok)  # type: ignore[attr-defined]
     OUT.mkdir(exist_ok=True)
     (OUT / "report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     emit("text", f"\n  {tok['calls']} MemoryRouter call(s) this run: {tok['prompt']:,} prompt + {tok['completion']:,} reply "
-                 f"tokens, billed to your MemoryLake balance.\n"
-                 f"  Every fact, answer and grade: {(OUT / 'report.json').relative_to(HERE)}")
-    emit("summary", "", tokens=tok, router=cli.router_ok, seconds=summary["seconds"])  # type: ignore[attr-defined]
+                 f"tokens, billed to your MemoryLake balance.\n  Every fact, reply and grade: {(OUT / 'report.json').relative_to(HERE)}")
+    emit("summary", "", tokens=dict(tok), router=cli.router_ok, seconds=summary["seconds"])  # type: ignore[attr-defined]
     return summary
 
 
 # --------------------------------------------------------------------------- read-only subcommands
 
-def memory(cli: CLI) -> dict:
-    """Per promise and note: what each copy of Noor's memory kept."""
-    world = load_world(cli)
-    cen = census(cli, world)
-    show_census(cen)
-    emit("memory_view", "", census=cen)
-    return cen
-
-
-def ask(cli: CLI, question: str) -> list[dict]:
-    """Any question, once through each copy; graded when it is one of the nine."""
+def ask(cli: CLI, question: str) -> dict:
+    """One question, once through each arm. Any question works; the 16 the demo asks are graded too."""
     d = load_data()
-    world = load_world(cli)
-    q = next((q for q in d["questions"] if q["ask"].lower() == question.strip().lower()), None)
-    rows = []
-    system = d["system"]
-    for n, a in enumerate(ARMS):
-        base = baseline(cli, question, system, echo=n == 0)
-        r = router(cli, question, system, world["boundaries"].get(ARM_COPY[a]), echo=n == 0)
-        if not r:
+    question = " ".join(question.split())
+    if not 3 <= len(question) <= 300:
+        die("ask a question, e.g. 'Do I still owe Joss comments on his introduction?'")
+    w = load_world(cli)
+    q = next((q for q in d["questions"] if q["say"].lower() == question.lower()), None)
+    out = dict(say=question, right=KINDS[q["kind"]]["right"] if q else "", rows=[])
+    for a in ARMS:
+        r = router(cli, question, system_prompt(cli, w, a), w[a + "_boundary"], echo=True)
+        if r is None:
             die("MemoryRouter is not available on this account (no balance)")
-        empty = r["prompt_tokens"] <= base
-        g = grade(q, r["reply"], d) if q else {}
-        head = "∅ nothing attached" if empty else (f"{MARK[g['grade']]} {GRADE_NAME[g['grade']]}" if g else "")
-        emit("text", f"\n  {ARM_LABEL[a]}: {head}")
-        emit("text", wrap(r["reply"], "    | ", 100))
-        row = dict(arm=a, reply=r["reply"], empty=empty)
-        row.update(g)
-        rows.append(row)
-    emit("answered", "", question=question, item=q and q["id"], rows=rows)
-    return rows
-
-
-# --------------------------------------------------------------------------- cleanup
-
-def cleanup(cli: CLI, quiet: bool = False) -> None:
-    d = load_data()
-    bs = demo_boundaries(cli, echo=not quiet)
-    for b in bs:
-        cli.run("boundary", "delete", b["id"], echo=False)
-    # `proj delete` does not delete conversations: they go explicitly, found by custom_id.
-    convs = [c for c in paged(cli, ["conv", "list", "--page-size", "100"])
-             if (c.get("custom_id") or "").startswith(PREFIX + "-")]
-    for c in convs:
-        cli.run("conv", "delete", c["id"], scoped=True, echo=False)
-    nfacts = 0
-    found = [(k, find_actor(cli, k, echo=not quiet and k == actor_keys(d)[0])) for k in actor_keys(d)]
-    for _, a in found:
-        if a:
-            nfacts += delete_actor(cli, a["id"])
-    nproj = 0
-    for c in COPIES:
-        p = find_project(cli, c)
-        if not p:
-            continue
-        left = project_facts(cli, p["id"])
-        for attempt in range(4):
-            with ThreadPoolExecutor(4) as pool:
-                list(pool.map(lambda f: delete_fact(cli, f["id"], ["--project", p["id"]]), left))
-            nfacts += len(left)
-            left = project_facts(cli, p["id"])
-            if not left:
-                break
-            time.sleep(2 * (attempt + 1))
-        if left:
-            die(f"{len(left)} fact(s) are still in {p['id']} after deleting; run cleanup again")
-        cli.run("proj", "delete", p["id"], scoped=True, echo=not quiet and nproj == 0)
-        nproj += 1
-    if not quiet:
-        n_act = sum(1 for _, a in found if a)
-        note(f"deleted {len(bs)} boundaries, {len(convs)} conversations, {nfacts} facts, {n_act} actors (facts first: a "
-             f"deleted actor's facts could never be removed) and {nproj} projects (with B's fact instruction)"
-             if (bs or convs or n_act or nproj) else "nothing to delete")
-    # The report is kept, not deleted: moved to out/runs/, so every run's numbers survive a cleanup.
-    rep = OUT / "report.json"
-    if rep.exists():
-        (OUT / "runs").mkdir(exist_ok=True)
-        rep.rename(OUT / "runs" / f"report-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json")
+        g = grade(d, q, r["reply"]) if q else {}
+        out["rows"].append(dict(arm=a, reply=r["reply"], **g))
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", nargs="?", default="run", choices=["run", "memory", "ask", "cleanup"],
-                    help="run = full demo (default); memory = per promise and note: what each copy kept; "
-                         "ask \"<question>\" = one question through A, B, C and D; cleanup = delete everything")
-    ap.add_argument("args", nargs="*", help="for ask: the question")
+    ap.add_argument("command", nargs="?", default="run", choices=["run", "memory", "owed", "ask", "cleanup"],
+                    help="run = full demo (default); memory = what extraction kept about each promise; owed = what is still owed, read from the "
+                         "app's records by code; ask '<question>' = one question through A to E; cleanup = delete everything")
+    ap.add_argument("question", nargs="*", help="for ask: a question (default: the one about Joss)")
     ap.add_argument("--reset", action="store_true", help="accepted for symmetry: every run starts over")
     ap.add_argument("--show-json", action="store_true", help="print the raw JSON the CLI returns")
     args = ap.parse_args()
@@ -1024,26 +963,28 @@ def main() -> None:
         sys.stdout.reconfigure(line_buffering=True)
     except AttributeError:
         pass
-    total = TOTAL if args.command == "run" else 2
-    banner(1, total, "Connect — API key, team, workspace")
+    banner(1, TOTAL if args.command == "run" else 2, "Connect — API key, team, workspace")
     cli = connect(args.show_json)
+    d = load_data()
     if args.command == "cleanup":
         banner(2, 2, "Cleanup — remove everything the demo created")
         cleanup(cli)
-        return
-    if args.command == "memory":
-        banner(2, 2, "What each copy of Noor's memory kept")
-        memory(cli)
-        return
-    if args.command == "ask":
-        if len(args.args) != 1:
-            die(f'usage: python3 demo.py ask "<question>"   (e.g. "When is the literature review due to Mara?")')
-        banner(2, 2, "One question to Noor's assistant, through A, B, C and D")
-        ask(cli, args.args[0])
-        return
-    run_pipeline(cli, reset=args.reset)
-    print("\nDone. Try `python3 demo.py memory`, or `python3 demo.py ask \"When is the literature review due to Mara?\"`; "
-          "`python3 demo.py cleanup` removes the demo data.")
+    elif args.command == "memory":
+        banner(2, 2, "What memory says about each promise")
+        look(cli, load_world(cli))
+    elif args.command == "owed":
+        banner(2, 2, "What is still owed? — read by code")
+        show_code(d, by_code(cli, load_world(cli)))
+    elif args.command == "ask":
+        banner(2, 2, "One question, five ways")
+        r = ask(cli, " ".join(args.question) or d["questions"][3]["say"])
+        emit("text", f"\n  “{r['say']}”" + (f" — right: {r['right']}" if r["right"] else ""))
+        for x in r["rows"]:
+            emit("text", f"\n  {ARMS[x['arm']]['letter']}  {ARMS[x['arm']]['label']}" + (f"   [{mark(x)}]" if "said" in x else ""))
+            emit("text", "\n".join(wrap(line, "    ") if line.strip() else "" for line in x["reply"].splitlines()))
+    else:
+        run_pipeline(cli, reset=args.reset)
+        print("\nDone. Try `python3 demo.py owed` or `python3 demo.py ask 'Is anything I promised overdue?'`; `python3 demo.py cleanup` removes the demo data.")
 
 
 if __name__ == "__main__":

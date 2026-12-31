@@ -4,60 +4,55 @@
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+  const code = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 
-  const ARMS = ["A", "B", "C", "D"];
-  const COPY = { A: "spoken", B: "instructed", C: "confirmed", D: "written" };
   const STEPS = [
     { n: 1, title: "Connect", sub: "API key, team, workspace", view: "connect" },
-    { n: 2, title: "Four copies", sub: "of Noor's memory", view: "setup" },
-    { n: 3, title: "Three sessions", sub: "findings and promises", view: "sessions" },
-    { n: 4, title: "What each remembers", sub: "promises kept, notes kept", view: "census" },
-    { n: 5, title: "Ask the assistant", sub: "what does Noor owe?", view: "ask" },
-    { n: 6, title: "Score", sub: "kept vs answered", view: "score" },
+    { n: 2, title: "Set up", sub: "two copies, two record projects", view: "setup" },
+    { n: 3, title: "Seven sessions", sub: "24 promises, 14 delivered", view: "sessions" },
+    { n: 4, title: "What memory says", sub: "promise by promise", view: "census" },
+    { n: 5, title: "Still owed, by code", sub: "from the app's records", view: "code" },
+    { n: 6, title: "A · as spoken", sub: "what extraction kept", view: "spoken" },
+    { n: 7, title: "B · + instruction", sub: "asked to note deliveries", view: "instructed" },
+    { n: 8, title: "C · app logs the promise", sub: "and not the delivery", view: "logged" },
+    { n: 9, title: "D · app logs both", sub: "MemoryRouter picks records", view: "tracked" },
+    { n: 10, title: "E · app sorts the list", sub: "and puts it in the prompt", view: "listed" },
+    { n: 11, title: "Scoreboard", sub: "same questions, same model", view: "score" },
   ];
-  const fresh = () => ({ setup: null, sessionsSeen: false, census: null, rows: { A: [], B: [], C: [], D: [] }, example: null, score: null, unavailable: null, summary: null });
+  const ARM_KEYS = ["spoken", "instructed", "logged", "tracked", "listed"];
+  const noArms = () => Object.fromEntries(ARM_KEYS.map((k) => [k, []]));
   const S = {
-    data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {}, world: null, ...fresh(),
-    tries: [], tq: "When is the literature review due to Mara?", termCount: 0, lastEvent: 0, caughtUp: false,
+    data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {},
+    world: null, sessions: null, sessDone: {}, census: null, code: null, arms: noArms(),
+    score: null, unavailable: null, summary: null, tries: [], tryQ: "Is anything I promised overdue?", termCount: 0, lastEvent: 0, caughtUp: false,
   };
-  const RUNS = () => S.data?.runs || 2;
-  const QS = () => S.data?.questions || [];
-  const CS = () => S.data?.commitments || [];
-  const NOTES = () => S.data?.notes || [];
-  const LABEL = (a) => (S.data?.arms || {})[a] || a;
 
   function renderSteps() {
     const el = $("#steps");
     el.innerHTML = STEPS.map((s) => `<button class="step ${S.view === s.view ? "active" : ""} ${S.stepStatus[s.n] || ""}" data-view="${s.view}">
         <span class="n">${S.stepStatus[s.n] === "done" ? "✓" : s.n}</span><span class="t">${s.title}<small>${s.sub}</small></span></button>`).join("")
-      + `<button class="step tool ${S.view === "try" ? "active" : ""}" data-view="try"><span class="n">↻</span><span class="t">Ask one<small>through A, B, C and D</small></span></button>`;
+      + `<button class="step tool ${S.view === "ask" ? "active" : ""}" data-view="ask"><span class="n">?</span><span class="t">Ask it yourself<small>any question, five ways</small></span></button>`;
     el.querySelectorAll(".step").forEach((b) => b.addEventListener("click", () => { S.follow = false; show(b.dataset.view); }));
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, setup, sessions, census, ask: askView, score, try: tryView }[S.view];
+    const r = { connect, setup, sessions, census, code: byCode, score, ask, ...Object.fromEntries(ARM_KEYS.map((k) => [k, () => arm(k)])) }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
   const empty = (h) => `<h1>${h}</h1><div class="empty">Run the demo first.</div>`;
   const waiting = (h) => `<h1>${h}</h1><div class="empty"><span class="pill busy"><span class="spinner"></span> working…</span></div>`;
   const unavailable = () => S.unavailable ? `<div class="card"><span class="pill err">MemoryRouter unavailable</span><p class="muted small">${esc(S.unavailable)}</p></div>` : "";
   const running = () => S.st.status === "running";
-  const MARKS = { ok: ["✓", "ok", "right"], part: ["◐", "warn", "some of it"], unknown: ["?", "warn", "says it is not recorded"], made: ["✎", "bad", "something memory does not hold"], other: ["–", "warn", "no answer"] };
-  const markOf = (r) => !r.grade ? '<span class="mark">·</span>' : r.empty ? '<span class="mark empty" title="MemoryRouter attached nothing">∅</span>'
-    : `<span class="mark ${MARKS[r.grade][1]}" title="${esc(MARKS[r.grade][2])}">${MARKS[r.grade][0]}</span>`;
-  const pct = (k, n) => n ? Math.floor((100 * k) / n + 0.5) : 0;
-  const DATE = /\b(\d{1,2} (?:Oct|October)|(?:Oct|October) \d{1,2}|Friday \d{1,2} October|2026-10-\d\d)\b/g;
-  const hiDate = (t) => esc(t).replace(DATE, (m) => `<span class="stamp">${m}</span>`);
 
   function connect() {
-    const st = S.st, d = S.data || {};
+    const st = S.st;
     const form = st.connected ? `
       <div class="card"><div class="row spread"><h2 style="margin:0">Connected</h2><span class="pill ok">● live</span></div>
         <dl class="kv" style="margin-top:12px"><dt>Team</dt><dd>${esc(st.team?.name)} <span class="muted">(${esc(st.team?.role)})</span></dd>
           <dt>Workspace</dt><dd>${esc(st.workspace?.name)} <span class="mono muted">${esc(st.workspace?.id)}</span></dd>
-          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.projects?.spoken)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
+          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.spoken_boundary)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${running() ? "disabled" : ""}>${S.world ? "Run again" : "Run the demo"}</button>
-          <span class="muted small">about 5 minutes (twelve sessions extracted, then ~80 Router calls) · everything it creates is prefixed <code>${esc(d.prefix || "mlu-kpm")}-</code></span></div></div>` : `
+          <span class="muted small">about 9 to 11 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "mlu-kpm")}-</code></span></div></div>` : `
       <form class="card" id="connect-form">
         <label for="api-key">MemoryLake API key</label>
         <div class="field"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" required><button type="button" class="eye" data-act="eye">show</button></div>
@@ -66,110 +61,118 @@
         <label for="workspace">Workspace id <span class="faint">(optional)</span></label><input id="workspace" placeholder="ws-…">
         <div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="btn-connect">Connect</button>
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
-    return `<h1>Your second brain remembers what you found — not what you promised.</h1>
-      <p class="lead">${esc(d.person?.display || "Noor Abadi")} (a fictional research analyst) works on a book chapter with her AI assistant: three short sessions, findings and decisions — and promises to colleagues, each with a date.
-      The same sessions go into four copies of her memory: <b>A</b> as spoken · <b>B</b> + a <code>fact instruction</code> asking for every commitment · <b>C</b> the assistant replies “Commitment logged: …” · <b>D</b> the same reply, and the app writes each promise with <code>fact add</code>.
-      Then the assistant is asked, through MemoryRouter, what Noor owes and when. It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
+    return `<h1>She sent it two weeks ago. Her assistant says she still owes it.</h1>
+      <p class="lead">Noor tells her AI assistant what she promises people, and mentions in passing when something is done. Memory keeps the promises well. The deliveries it often misses, or turns round:
+      “Joss has my comments” is stored as comments received <i>from</i> Joss. This demo measures that, and four ways to fix it, driving the <code>memorylake</code> CLI for real.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
           <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one.</li>
           <li><b>CLI v20261015 or later</b> — <code>memorylake router</code> is new in that release.</li>
-          <li><b>Router calls are billed</b> to your MemoryLake balance: about 80 calls on gpt-4o-mini per run.</li></ol>
+          <li><b>Router calls are billed</b> to your MemoryLake balance: 160 calls on gpt-4o-mini per run.</li></ol>
           <p class="muted small" style="margin-bottom:0">Use case page: <a href="https://www.memorylake.ai/en/usecase/ai-second-brain-for-knowledge-workers" target="_blank" rel="noopener">memorylake.ai › AI second brain for knowledge workers</a>
           · Source: <a href="https://github.com/memorylake-ai/memorylake-usecases" target="_blank" rel="noopener">memorylake-usecases</a></p></div></div>`;
   }
 
+  const Cap = (w) => w ? w[0].toUpperCase() + w.slice(1) : "";
+  const letter = (k) => `${S.data?.arms?.[k]?.letter || ""} · ${S.data?.arms?.[k]?.label || k}`;
+  const Q = (id) => (S.data?.questions || []).find((q) => q.id === id) || {};
+  const P = (id) => (S.data?.promises || []).find((p) => p.id === id) || {};
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const dm = (iso) => `${+iso.slice(8, 10)} ${MON[+iso.slice(5, 7) - 1]}`;
+
   function setup() {
-    const w = S.world, d = S.data || {};
-    const what = {
-      A: "The sessions as spoken. The assistant answers “Noted.”",
-      B: "The same sessions, plus a fact instruction on the project and on Noor's actor that asks for every commitment.",
-      C: "The assistant confirms each promise in the chat: “Commitment logged: literature review to Mara, due Friday 23 October.”",
-      D: "The same confirmation — and the app writes each promise as a fact with <code>fact add</code>, its parts in metadata.",
-    };
-    return `<h1>Four copies of Noor's memory</h1>
-      <p class="lead">Each copy is a project named “${esc(d.project_name)}” with its own Noor and assistant actors; the arm is only in the custom_id and the boundary's name. Each boundary is the project plus Noor's actor — what her assistant reads through MemoryRouter.</p>
-      <div class="grid2">${ARMS.map((a) => `<div class="card"><h3 style="margin-top:0">${esc(LABEL(a))}</h3><p class="small">${what[a]}</p>
-        <div class="small muted mono">${esc(w?.projects?.[COPY[a]] || "pending")}</div></div>`).join("")}</div>
-      <div class="card"><h3 style="margin-top:0">B's fact instruction</h3><p class="small">“${esc(d.instruction)}”</p>
-        ${S.setup ? `<p class="small muted" style="margin-bottom:0">read back with <code>fact instruction get</code>: “${esc(S.setup.instruction_read)}”</p>` : ""}</div>`;
+    if (!S.data) return "";
+    const box = (t, k, b, p) => `<div class="card"><h3 style="margin-top:0">${t}</h3><p class="small muted">${p}</p><dl class="kv"><dt>Project</dt><dd class="mono small">${esc(S.world?.[k] || "pending")}</dd>
+        <dt>Boundary</dt><dd class="mono small"><b>${esc(S.world?.[b + "_boundary"] || "pending")}</b></dd></dl></div>`;
+    return `<h1>Two copies of her memory, two projects of records</h1>
+      <p class="lead">Both copies get the same seven conversations. A boundary decides what the assistant may read; which of those facts reach the model, MemoryRouter decides call by call.</p>
+      <div class="cols">${box("A · as spoken", "spoken", "spoken", "Whatever extraction keeps. C, D and E read it too.")}${box("B · + instruction", "instructed", "instructed", "The same sessions, extracted under the fact instruction below.")}
+        ${box("C · promises written by the app", "logged", "logged", "One record per promise, written when it is made. The boundary covers A's memory and this project.")}${box("D · promises and deliveries", "tracked", "tracked", "The same records, updated on delivery and when a date moves. E reads this project with <code>fact list</code> and sorts it.")}</div>
+      <div class="card"><h3 style="margin-top:0">B's fact instruction, on the project and on Noor</h3><div class="factline">${esc(S.data.instruction)}</div></div>`;
   }
 
   function sessions() {
-    const d = S.data;
-    if (!d || (!S.sessionsSeen && !S.world)) return running() ? waiting("Three sessions") : empty("Three sessions");
-    return `<h1>Three sessions with her assistant — promises included</h1>
-      <p class="lead">Each session is one DIRECT conversation between Noor and her assistant, extracted before the next one starts. Highlighted: the five promises. In C and D the assistant confirms each one; in D the app also writes it.</p>
-      ${d.sessions.map((s) => `<div class="card"><div class="row spread"><b>${esc(s.name)}</b><span class="mono small muted">${esc(s.at.slice(0, 10))}</span></div>
-        <div class="chat">${s.turns.map((t) => t.who === "noor"
-          ? `<div class="msg user ${t.commits ? "promise" : ""}"><span class="who">Noor${t.commits ? " · promise" : ""}</span>${hiDate(t.text)}</div>`
-          : `<div class="msg bot"><span class="who">assistant${t.logged ? " · A, B" : ""}</span>${esc(t.text)}</div>${t.logged ? `<div class="msg bot router"><span class="who">assistant · C, D</span>${hiDate(t.logged)}</div>
-             <div class="small muted" style="align-self:flex-start">D's app writes: ${t.logs.map((id) => `<code>${esc((CS().find((c) => c.id === id) || {}).record)}</code>`).join(" ")}</div>` : ""}`).join("")}</div></div>`).join("")}`;
+    if (!S.sessions) return running() ? waiting("Seven sessions") : empty("Seven sessions");
+    const left = (s, c) => S.sessDone[`${c}-${s.id}`] ? `<span class="pill ok">${c === "spoken" ? "A" : "B"} extracted</span>` : `<span class="pill">${c === "spoken" ? "A" : "B"} waiting</span>`;
+    return `<h1>Seven sessions, 7 September to 16 October</h1>
+      <p class="lead">What Noor says to her assistant. Each session is extracted before the next one starts, so a later one can find the earlier facts.</p>
+      ${S.sessions.sessions.map((s) => { const ps = S.data.promises, m = ps.filter((p) => p.made === s.at.slice(0, 10)).length, c = ps.filter((p) => p.closed === s.id).length, v = ps.filter((p) => p.moved?.session === s.id).length;
+        return `<div class="card"><div class="row spread"><h3 style="margin:0">${dm(s.at)} <span class="muted small">· ${m} promised${c ? ` · ${c} delivered` : ""}${v ? ` · ${v} moved` : ""}</span></h3><span class="row">${left(s, "spoken")}${left(s, "instructed")}</span></div>
+        ${s.turns.filter((t) => t.who === "noor").map((t) => `<div class="factline">${esc(t.text)}</div>`).join("")}</div>`; }).join("")}`;
   }
 
+  const saysMark = (r) => `<span class="mark ${r.ok ? "ok" : r.says === "nothing" ? "no" : "bad"}" title="${esc(r.fact)}">${esc(r.ok && r.says === "planned" ? "✓ promise" : S.data.says[r.says])}</span>`;
   function census() {
-    if (!S.census) return running() ? waiting("What each copy remembers") : empty("What each copy remembers");
-    const c = S.census, n = CS().length;
-    const pm = (v) => v.extracted.length ? (v.dated ? "✓" : "◐") : v.bot.length ? "·" : "✗";
-    const cell = (cp, x) => { const v = c[cp].promises[x.id];
-      const kept = v.extracted.length ? `<span class="${v.dated ? "" : "warn-ink"}">${pm(v)} ${hiDate(v.extracted[0])}</span>` : `<span class="bad-ink">✗ not in memory</span>`;
-      if (v.record) return `<td class="small">✓ the app's record<div class="muted">extraction: ${v.extracted.length ? pm(v) : "✗"}</div></td>`;
-      return `<td class="small">${kept}</td>`; };
-    return `<h1>Promises in memory: ${ARMS.map((a) => a === "D" ? `D ${c[COPY[a]].records}/${n} (the app's records)` : `${a} ${c[COPY[a]].kept}/${n}`).join(" · ")}</h1>
-      <p class="lead">Every fact the assistant can read in each copy (the project and Noor's actor), read for the five promises and five notes. D's promises are in memory because the app wrote them, whatever extraction did.</p>
-      <div class="card"><table class="lint plain"><thead><tr><th>promise</th>${ARMS.map((a) => `<th>${esc(LABEL(a))} <span class="muted">(${c[COPY[a]].facts} facts)</span></th>`).join("")}</tr></thead><tbody>
-        ${CS().map((x) => `<tr class="${c.spoken.promises[x.id].extracted.length ? "" : "hl"}"><td class="small"><b>${esc(x.what)}</b><br><span class="muted">${esc(x.due_text)}</span></td>${ARMS.map((a) => cell(COPY[a], x)).join("")}</tr>`).join("")}
-      </tbody></table></div>
-      <div class="card"><table class="lint plain"><thead><tr><th>note</th>${ARMS.map((a) => `<th>${a}</th>`).join("")}</tr></thead><tbody>
-        ${NOTES().map((x) => `<tr><td class="small">${esc(x.what)}</td>${ARMS.map((a) => { const f = c[COPY[a]].notes[x.id];
-          return f.length ? `<td class="small">✓ <span class="muted">${esc(f[0].slice(0, 70))}${f[0].length > 70 ? "…" : ""}</span></td>` : '<td class="small bad-ink">✗</td>'; }).join("")}</tr>`).join("")}
-      </tbody></table><p class="small muted" style="margin-bottom:0">notes kept: ${ARMS.map((a) => `${a} ${c[COPY[a]].notes_kept}/${NOTES().length}`).join(" · ")}</p></div>`;
+    if (!S.census) return running() ? waiting("What memory says") : empty("What memory says");
+    const C = S.census, ps = S.data.promises, idx = ps.map((p, i) => i);
+    const sum = (c) => { const n = (k) => idx.filter((i) => ps[i].closed && C.rows[c][i].says === k).length;
+      return `<div class="card"><h3 style="margin-top:0">${esc(letter(c))}</h3><div class="counts" style="margin:0"><div class="count"><b>${n("delivered")}/14</b><span>deliveries recorded</span></div><div class="count"><b>${n("garbled")}</b><span>garbled</span></div><div class="count"><b>${n("planned") + n("nothing")}</b><span>no trace of delivery</span></div></div></div>`; };
+    const block = (title, pick) => `<div class="card"><h3 style="margin-top:0">${title}</h3><table class="lint census"><thead><tr><th>to</th><th>what</th><th>A as spoken</th><th>B + instruction</th><th>the fact in A</th></tr></thead><tbody>
+      ${idx.filter((i) => pick(ps[i])).map((i) => `<tr><td><b>${esc(ps[i].to.replace("the ", ""))}</b></td><td>${esc(ps[i].item)}</td><td>${saysMark(C.rows.spoken[i])}</td><td>${saysMark(C.rows.instructed[i])}</td><td class="small muted">${esc(C.rows.spoken[i].fact || "–")}</td></tr>`).join("")}</tbody></table></div>`;
+    return `<h1>What memory says about each promise</h1><p class="lead">Every fact in each copy, read with <code>fact list</code> and matched to the 24 promises. No model.</p>
+      <div class="cols" style="margin-bottom:12px">${sum("spoken")}${sum("instructed")}</div>
+      ${block("Delivered by 19 October", (p) => p.closed)}${block("Date moved", (p) => p.moved)}${block("Still open", (p) => !p.closed && !p.moved)}`;
   }
 
-  function askView() {
-    const all = ARMS.flatMap((a) => S.rows[a]);
-    if (!all.length) return unavailable() || (running() ? waiting("Ask the assistant") : empty("Ask the assistant"));
-    const ex = S.example;
-    return `<h1>Noor's assistant — what does she owe, and when?</h1>
-      <p class="lead">Nine questions, ${RUNS()} times through each copy's boundary at temperature 0, plus one call without a boundary as the ∅ baseline (same prompt tokens = nothing attached). Two controls ask about her findings and preferences; the last asks about a promise she never made.</p>
-      ${ex ? `<div class="card"><h3 style="margin-top:0">“${esc(ex.ask)}”</h3>
-        ${ARMS.map((a) => `<div class="msg bot ${ex.rows[a].grade === "ok" && !ex.rows[a].empty ? "" : "wrong"}"><span class="who">${esc(LABEL(a))} · ${markOf(ex.rows[a])}</span>${hiDate(ex.rows[a].reply)}</div>`).join("")}</div>` : ""}
-      <div class="card"><table class="lint plain"><thead><tr><th>question</th>${ARMS.map((a) => `<th>${esc(LABEL(a))}</th>`).join("")}</tr></thead><tbody>
-        ${QS().map((q) => `<tr><td class="small">${esc(q.what)}</td>${ARMS.map((a) => { const rs = S.rows[a].filter((r) => r.item === q.id);
-          const pick = rs.find((r) => r.reply && !r.empty) || rs.find((r) => r.reply) || {};
-          return `<td><div class="cell-ans">${rs.map(markOf).join(" ")}</div><div class="small muted">${esc((pick.reply || "").slice(0, 110))}${(pick.reply || "").length > 110 ? "…" : ""}</div></td>`; }).join("")}</tr>`).join("")}
-      </tbody></table><p class="small muted" style="margin-bottom:0">✓ right · ◐ some of it · ? says it is not recorded · ✎ something memory does not hold · ∅ MemoryRouter attached nothing</p></div>`;
+  function byCode() {
+    if (!S.code) return running() ? waiting("What is still owed?") : empty("What is still owed?");
+    const list = (k, t) => `<div class="card"><h3 style="margin-top:0">${t} <span class="muted small">· ${S.code.lists[k].length}</span></h3><table class="lint"><tbody>${S.code.lists[k].map((i) => `<tr><td>${dm(P(i).now_due)}</td><td><b>${esc(P(i).to.replace("the ", ""))}</b></td><td>${esc(P(i).item)}</td></tr>`).join("")}</tbody></table></div>`;
+    return `<h1>What is still owed? Read by code</h1>
+      <p class="lead">The app's records, read back with <code>fact list</code> and filtered on their metadata (<code>status</code>, <code>due</code>). No model involved. Today is Monday 19 October 2026.</p>
+      <div class="cols"><div>${list("overdue", "Overdue")}${list("week", "Due this week")}</div><div>${list("open", "Open, all of them")}</div></div>`;
+  }
+
+  const mark = (r) => r.want !== undefined
+    ? `<span class="mark ${r.ok ? "ok" : "bad"}">${r.found.length} of ${r.want}${r.extra.length ? `, ${r.extra.length} wrong` : ""}</span>`
+    : `<span class="mark ${r.ok ? "ok" : r.said === "unknown" ? "no" : "bad"}">${esc(S.data.marks[r.said])}</span>`;
+  function table(rows) {
+    return Object.entries(S.data.kinds).map(([k, spec]) => `<div class="card"><h3 style="margin-top:0">${esc(Cap(spec.label))} <span class="muted small">· right: ${esc(spec.right)}</span></h3>
+      <table class="lint"><tbody>${S.data.questions.filter((q) => q.kind === k).map((q) => `<tr><td style="width:62%;white-space:normal">${esc(q.say)}</td><td>${rows.filter((r) => r.q === q.id).map(mark).join(" ")}</td></tr>`).join("")}</tbody></table></div>`).join("");
+  }
+  const text = (s) => esc(String(s || "").replace(/\*\*/g, "")).replace(/\n+/g, "<br>");
+  function samples(rows) {
+    const bad = rows.filter((r) => Q(r.q).kind === "delivered").sort((a, b) => a.ok - b.ok), seen = {};
+    const pick = [...bad.filter((r) => !seen[r.q] && (seen[r.q] = 1)).slice(0, 3), rows.find((r) => r.q === "Q3")].filter(Boolean);
+    return pick.map((r) => `<div class="msg user"><span class="who">Noor</span>${esc(Q(r.q).say)}</div><div class="msg bot ${r.ok ? "" : "wrong"}"><span class="who">Assistant ${mark(r)}</span>${text(r.reply)}</div>`).join("");
+  }
+
+  const LEAD = {
+    spoken: "The promises are there, with their dates. When the delivery was missed or stored the wrong way round, the assistant can only repeat the promise.",
+    instructed: "The instruction names the problem: when someone has something Noor promised, record that she delivered it. Same sessions, same questions.",
+    logged: "The app writes a clean record for every promise. Nobody writes the delivery, so nothing in the records says one is done.",
+    tracked: "On delivery the app updates the record with `fact update`: status, date, metadata. MemoryRouter still picks which records reach the model.",
+    listed: "The app reads all 24 records with `fact list`, compares the dates itself, and sends the sorted list on every call. The boundary still supplies everything else she told it.",
+  };
+  function arm(key) {
+    const rows = S.arms[key];
+    if (!rows.length) return unavailable() || (running() ? waiting(letter(key)) : empty(letter(key)));
+    const del = rows.filter((r) => Q(r.q).kind === "delivered");
+    return `<h1>${esc(letter(key))}</h1><p class="lead">${code(LEAD[key])}</p>
+      <div class="row" style="margin-bottom:12px;gap:8px"><span class="pill accent">${rows.filter((r) => r.ok).length}/${rows.length} fully right</span><span class="pill ${del.every((r) => r.ok) ? "ok" : "err"}">already delivered: ${del.filter((r) => r.ok).length}/${del.length} right, ${del.filter((r) => r.said === "owed").length} “still owed”</span></div>
+      ${key === "listed" ? `<div class="card"><h3 style="margin-top:0">Added to the system prompt</h3><div class="reply">${esc(S.code?.prompt || "")}</div></div>` : ""}
+      ${table(rows)}<div class="card chat"><h3 style="margin-top:0">Word for word</h3>${samples(rows)}</div>`;
   }
 
   function score() {
-    if (!S.score || !S.census) return running() ? waiting("Score") : empty("Score");
-    const sc = S.score, bi = sc.by_item || {}, A = sc.answers, c = S.census, n = CS().length;
-    const kept = (a) => a === "D" ? c[COPY[a]].records : c[COPY[a]].kept;
-    const bar = (k, m, cls) => `<div class="sbar"><span class="${cls}" style="width:${pct(k, m)}%"></span></div>`;
-    const cellc = (x) => x ? `${x.ok}/${x.n}` + (x.empty ? ` <span class="muted">∅${x.empty}</span>` : "") : "";
-    return `<h1>Promise questions answered: ${ARMS.map((a) => `${a} ${A[a].promise_ok}/${A[a].promise_n}`).join(" · ")}</h1>
-      <p class="lead">What each copy kept decides what the assistant can say. Counts leave out ∅ answers (MemoryRouter attached nothing), which are listed separately. One run varies; the README adds up several.</p>
-      <div class="card"><table class="lint plain"><thead><tr><th>copy</th><th>promises in memory</th><th>promise answers right</th><th class="num">not recorded</th><th class="num">invented</th><th class="num">controls</th><th class="num">∅</th></tr></thead><tbody>
-        ${ARMS.map((a) => `<tr><td><b>${esc(LABEL(a))}</b></td>
-          <td><b>${kept(a)}/${n}</b> <span class="muted small">${a === "D" ? "app records" : "by extraction"}</span>${bar(kept(a), n, "g1")}</td>
-          <td><b>${A[a].promise_ok}/${A[a].promise_n}</b> <span class="muted">${pct(A[a].promise_ok, A[a].promise_n)}%</span>${bar(A[a].promise_ok, A[a].promise_n, "g2")}</td>
-          <td class="num">${A[a].promise_unknown}</td><td class="num"><b class="${A[a].promise_made + A[a].reverse_made ? "bad-ink" : ""}">${A[a].promise_made + A[a].reverse_made}</b></td>
-          <td class="num">${A[a].control_ok}/${A[a].control_n}</td><td class="num">${A[a].empty}</td></tr>`).join("")}</tbody></table></div>
-      <div class="card"><h3 style="margin-top:0">Per question</h3><table class="lint plain"><thead><tr><th>question</th>${ARMS.map((a) => `<th class="num">${a}</th>`).join("")}</tr></thead><tbody>
-        ${QS().map((q) => `<tr><td class="small">${esc(q.what)}</td>${ARMS.map((a) => `<td class="num">${cellc((bi[q.id] || {})[a])}</td>`).join("")}</tr>`).join("")}</tbody></table>
-        <p class="small muted" style="margin-bottom:0">right / answered with something attached · ∅ MemoryRouter attached nothing</p></div>
+    if (!S.score) return unavailable() || (running() ? waiting("Scoreboard") : empty("Scoreboard"));
+    const Z = S.score, cls = (r, c) => r.tone === "good" ? (c[0] === c[1] ? "ok" : c[0] * 2 < c[1] ? "bad" : "no") : c[0] ? "bad" : "ok";
+    return `<h1>Scoreboard</h1><p class="lead">The same 16 questions, the same model (${esc(S.data.model)}), ${Z.totals.spoken[1]} replies each.</p>
+      <div class="card"><table class="lint"><thead><tr><th></th>${ARM_KEYS.map((k) => `<th>${esc(S.data.arms[k].short)}</th>`).join("")}</tr></thead><tbody>
+        ${Z.rows.map((r) => `<tr><td>${r.tone === "good" ? esc(r.name) : `<span class="muted" style="padding-left:16px">${esc(r.name.trim())}</span>`}</td>${ARM_KEYS.map((k) => `<td><span class="mark ${cls(r, r.cells[k])}">${r.tone === "count" ? r.cells[k][0] : r.cells[k].join("/")}</span></td>`).join("")}</tr>`).join("")}
+        <tr class="hl"><td><b>all questions, fully right</b></td>${ARM_KEYS.map((k) => `<td><b>${Z.totals[k].join("/")}</b></td>`).join("")}</tr></tbody></table></div>
+      <div class="card"><b>By code, from D's records:</b> the open, this-week and overdue lists are ${S.code?.ok ? "all exactly right" : "not all right"}, with no model call. A list your user acts on can come straight from the records.</div>
       ${S.summary ? `<p class="muted small">${S.summary.tokens.calls} MemoryRouter calls this run: ${fmt(S.summary.tokens.prompt)} prompt + ${fmt(S.summary.tokens.completion)} reply tokens, billed to your MemoryLake balance.</p>` : ""}`;
   }
 
-  function tryView() {
-    const ready = !!S.world;
-    return `<h1>Ask one — through A, B, C and D</h1>
-      <p class="lead">Any question to Noor's assistant, once through each copy's memory. Graded when it is one of the nine.</p>
-      <div class="card"><label for="t-q">Question</label><input id="t-q" value="${esc(S.tq)}">
-        <div class="chips">${QS().map((q) => `<button class="chip" data-q="${esc(q.ask)}">${esc(q.what)}</button>`).join("")}</div>
-        <div class="row" style="margin-top:12px"><button class="btn primary" data-act="try" ${ready && !running() ? "" : "disabled"}>Ask</button>${ready ? "" : '<span class="muted small">Run the demo first.</span>'}</div>
-        <div class="chat" id="try-log">${S.tries.slice().reverse().map((x) => `<div class="msg user"><span class="who">Noor → assistant</span>${esc(x.question)}</div>
-          ${x.rows.map((r) => `<div class="msg bot ${r.grade === "ok" && !r.empty ? "" : r.grade ? "wrong" : ""}"><span class="who">${esc(LABEL(r.arm))} · ${r.empty ? "∅ nothing attached" : r.grade ? `${markOf(r)} ${esc(MARKS[r.grade][2])}` : ""}</span>${hiDate(r.reply)}</div>`).join("")}`).join("")}</div></div>`;
+  function ask() {
+    const ready = !!S.world, dis = ready ? "" : "disabled";
+    return `<h1>Ask her assistant, five ways</h1>
+      <p class="lead">Any question about Noor's work. The demo's own 16 questions are graded as well.</p>
+      <div class="card"><form class="ask-form" id="ask-form"><input id="ask-n" value="${esc(S.tryQ)}" maxlength="300" aria-label="Question" ${dis}><button class="btn primary" ${dis}>Ask</button></form>
+        <div class="chips">${["Q3", "Q4", "Q7", "Q11", "Q1"].map((i) => `<button class="chip" type="button" data-q="${esc(Q(i).say)}" ${dis}>${esc(Q(i).say)}</button>`).join("")}</div>
+        <div class="chat" id="try-log" style="margin-top:14px">${S.tries.map((x) => `<div class="msg user"><span class="who">Noor${x.right ? ` · right: ${esc(x.right)}` : ""}</span>${esc(x.say)}</div>
+          ${x.rows.map((r) => `<div class="msg bot ${r.ok === false ? "wrong" : ""}"><span class="who">${esc(letter(r.arm))} ${r.said ? mark(r) : ""}</span>${text(r.reply)}</div>`).join("")}`).join("")
+          || (ready ? '<div class="empty">Nothing asked yet.</div>' : '<div class="empty">Run the demo first.</div>')}</div></div>`;
   }
 
   function bindStage() {
@@ -181,14 +184,16 @@
     });
     st.querySelector('[data-act="eye"]')?.addEventListener("click", (e) => { const i = $("#api-key"); i.type = i.type === "password" ? "text" : "password"; e.target.textContent = i.type === "password" ? "show" : "hide"; });
     st.querySelector('[data-act="run"]')?.addEventListener("click", () => runDemo());
-    st.querySelector("#t-q")?.addEventListener("input", (e) => { S.tq = e.target.value; });
-    st.querySelectorAll("[data-q]").forEach((b) => b.addEventListener("click", () => { S.tq = b.dataset.q; renderStage(); }));
-    st.querySelector('[data-act="try"]')?.addEventListener("click", async (e) => {
-      e.target.disabled = true; e.target.textContent = "Asking…";
-      const r = await api("/api/ask", { question: S.tq });
-      if (r) S.tries.push({ question: S.tq, rows: r.rows });
-      if (S.view === "try") renderStage();
-    });
+    st.querySelector("#ask-form")?.addEventListener("submit", (e) => { e.preventDefault(); tryOne($("#ask-n").value.trim()); });
+    st.querySelectorAll(".chip[data-q]").forEach((b) => b.addEventListener("click", () => tryOne(b.dataset.q)));
+  }
+  async function tryOne(question) {
+    if (!question) return;
+    S.tryQ = question; const box = $("#ask-n"); if (box) box.value = question;
+    const log = $("#try-log"); if (log) log.insertAdjacentHTML("afterbegin", '<span class="pill busy" id="sending"><span class="spinner"></span> asking five ways…</span>');
+    const r = await api("/api/ask", { question });
+    if (r) S.tries.unshift(r);
+    if (S.view === "ask") renderStage();
   }
   async function api(path, body) {
     try { const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -203,14 +208,14 @@
     const busy = st.status === "running";
     ["#btn-run", "#btn-cleanup"].forEach((id) => ($(id).disabled = !st.connected || busy));
   }
-  function resetView() { Object.assign(S, fresh()); }
+  function resetView() { S.sessions = null; S.sessDone = {}; S.census = null; S.code = null; S.arms = noArms(); S.score = null; S.unavailable = null; S.summary = null; }
   async function runDemo() {
     banner(""); resetView(); S.stepStatus = { 1: "done" };
     S.follow = true; const r = await api("/api/run", {}); if (r) { S.st = r; setConn(); }
   }
   $("#btn-run").addEventListener("click", () => runDemo());
   $("#btn-cleanup").addEventListener("click", async () => {
-    if (!confirm("Delete the demo's boundaries, conversations, eight actors (their facts first) and the four projects?")) return;
+    if (!confirm("Delete everything the demo created: four projects, four actors, the conversations, their facts and boundaries?")) return;
     banner(""); const r = await api("/api/cleanup", {}); if (r) { S.st = r; setConn(); }
   });
 
@@ -232,29 +237,27 @@
     if (k === "step") { finishRunning("done"); if (d.index) S.stepStatus[d.index] = "running"; if (d.index === 2) resetView(); term("step", ev.text); if (S.follow && stepOf(d.index)) show(stepOf(d.index).view); }
     else if (k === "cmd") term("cmd", ev.text);
     else if (k === "note") term("note", ev.text);
-    else if (k === "progress") term("progress", ev.text.trim());
+    else if (k === "progress") { term("progress", ev.text.trim()); if (d.done) { S.sessDone[`${d.copy}-${d.session}`] = 1; if (S.caughtUp && S.view === "sessions") renderStage(); } }
     else if (k === "json" || k === "text") term("dim", ev.text);
     else if (k === "connected") { S.st = d; S.stepStatus[1] = "done"; setConn(); }
     else if (k === "world") S.world = d;
-    else if (k === "setup") S.setup = d;
-    else if (k === "sessions") S.sessionsSeen = true;
-    else if (k === "example") S.example = d;
+    else if (k === "sessions") S.sessions = d;
     else if (k === "census") S.census = d;
-    else if (k === "ask_row") S.rows[d.arm].push(...d.rows);
+    else if (k === "code") S.code = d;
+    else if (k === "arm") { if (S.arms[d.arm]) S.arms[d.arm] = d.rows; }
     else if (k === "score") S.score = d;
     else if (k === "summary") S.summary = d;
     else if (k === "router_unavailable") S.unavailable = d.reason;
     else if (k === "done") {
       finishRunning("done"); term("dim", `── ${d.job} finished`); S.st.status = "done"; setConn();
-      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — boundaries, conversations, actors (facts first) and the four projects are gone.", true); }
-      else if (S.caughtUp) banner("Done. Try “Ask one”: any question to Noor's assistant, through A, B, C and D.", true);
+      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the projects, actors, conversations, facts and boundaries are gone from your account.", true); }
+      else if (S.caughtUp) banner("Done. Ask any question, five ways, live.", true);
       if (S.caughtUp) refreshState();
     } else if (k === "error") { if (!d.job) return; finishRunning("error"); term("error", ev.text); if (S.caughtUp) banner(ev.text); S.st.status = "error"; setConn(); refreshState(); }
     if (S.caughtUp && !["cmd", "progress", "json", "text"].includes(k)) { renderSteps(); renderStage(); }
   }
   async function refreshState() { try { S.st = await (await fetch("/api/state")).json(); setConn(); } catch { /* ignore */ } }
-  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "setup", "sessions", "census", "ask_row", "arm_done", "example",
-    "score", "summary", "router_unavailable", "answered", "memory_view", "done", "error"];
+  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "sessions", "census", "code", "arm", "score", "summary", "router_unavailable", "done", "error"];
   function subscribe() {
     const es = new EventSource(`/api/stream?since=${S.lastEvent}`);
     KINDS.forEach((kind) => es.addEventListener(kind, (e) => { if (e.data) onEvent(JSON.parse(e.data)); }));

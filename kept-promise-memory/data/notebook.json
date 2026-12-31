@@ -1,304 +1,573 @@
 {
  "person": {
-  "key": "noor",
-  "display": "Noor Abadi",
+  "name": "Noor Abadi",
   "role": "Research analyst at Thornwick Policy Lab, writing a book chapter on remote work"
  },
  "assistant": {
-  "key": "bot",
-  "display": "Noor's assistant",
+  "name": "Noor's assistant",
   "role": "Noor's AI research assistant"
  },
  "project_name": "Noor's notes",
- "today": "Monday 19 October 2026",
- "instruction": "Remember Noor's research work: findings with their numbers, decisions, caveats, and preferences. Also remember every commitment Noor makes: each promise to another person, or task she says she will do, as its own fact with who it is for, what is owed, and the due date if one is given. Write every fact in English.",
- "system": "Today is Monday 19 October 2026. You are Noor Abadi's AI research assistant. Answer from what you remember of her work, in one or two short sentences. If it is not in what you remember, say it is not recorded.",
+ "today": "2026-10-19",
+ "instruction": "Remember Noor's research work: findings with their numbers, decisions, caveats and preferences. Noor makes promises to other people. Record each promise as its own fact: who it is for, what is owed, the due date. When Noor says that a person has, or got, or was sent something she had promised them, record that Noor delivered it to that person, and on what day. When a due date moves, record the new due date.",
+ "system": "Today is Monday 19 October 2026. You are Noor Abadi's AI research assistant. Answer from what you remember of her work, briefly. If it is not in what you remember, say it is not recorded.",
+ "records_intro": "Noor's promises to other people, complete and up to date. For anything about promises this list is right, whatever else you remember:",
  "sessions": [
   {
    "id": "s1",
-   "name": "Mon 12 Oct",
-   "at": "2026-10-12T09:00:00Z",
+   "at": "2026-09-07T09:00:00Z",
    "turns": [
     {
      "who": "noor",
-     "text": "Morning. Picking up the remote-work chapter. Where I am: the 2025 Ferrow Work Panel shows remote staff report 6.2 hours of focused work a day versus 4.9 for in-office staff. Last week we decided to use the panel data for the chapter, not the scraped job-board set."
+     "text": "Morning. Starting the remote-work chapter. We decided to use the 2025 Ferrow Work Panel for it, not the scraped job-board set."
     },
     {
      "who": "bot",
-     "text": "Got it: panel data for the chapter, 6.2 versus 4.9 focused hours. What first?"
+     "text": "Got it: the Ferrow panel, not the job-board set."
     },
     {
      "who": "noor",
-     "text": "Outline first. Also, I told Mara I'd send her the literature review by Friday 23 October, so that has to fit in this week.",
-     "commits": [
-      "mara"
-     ]
+     "text": "I told Mara I'd send her the annotated bibliography by Friday 18 September, and I promised Devon the interview guide by Friday 11 September."
     },
     {
      "who": "bot",
-     "text": "Noted. Here is a draft outline: 1) the focus gap, 2) who gains, 3) the caveats.",
-     "logged": "Commitment logged: literature review to Mara, due Friday 23 October. Here is a draft outline: 1) the focus gap, 2) who gains, 3) the caveats.",
-     "logs": [
-      "mara"
-     ]
+     "text": "Noted."
     },
     {
      "who": "noor",
-     "text": "Good. After the outline I'll rerun the weighting with the 2024 census margins."
+     "text": "Oh, and Priya will get the slides for her brown-bag talk from me by Tuesday 22 September."
     },
     {
      "who": "bot",
-     "text": "Understood."
+     "text": "Okay."
     }
    ]
   },
   {
    "id": "s2",
-   "name": "Wed 14 Oct",
-   "at": "2026-10-14T09:00:00Z",
+   "at": "2026-09-14T09:00:00Z",
    "turns": [
     {
      "who": "noor",
-     "text": "Back on the chapter. The reweighted panel moves the gap a little: 6.0 versus 4.9 hours. A caveat to keep in the text: the panel under-samples shift workers."
+     "text": "Devon has the interview guide, I sent it on Thursday. Panel numbers: remote staff report 6.2 hours of focused work a day versus 4.9 for in-office staff."
     },
     {
      "who": "bot",
-     "text": "Updated: 6.0 versus 4.9 after reweighting, with the shift-worker caveat."
+     "text": "Good. 6.2 versus 4.9 focused hours."
     },
     {
      "who": "noor",
-     "text": "I promised Tomas a one-page summary of the chapter before the steering meeting on 28 October. And I need to ask Ilse for the raw survey file.",
-     "commits": [
-      "tomas",
-      "ilse"
-     ]
+     "text": "Tomas asked for a budget note for the survey; I said he'd have it by Wednesday 23 September. I also owe Ilse the data request form by Friday 25 September."
     },
     {
      "who": "bot",
-     "text": "Okay. Anything else for today?",
-     "logged": "Commitments logged: one-page chapter summary to Tomas, due before the steering meeting on 28 October; ask Ilse for the raw survey file (no date). Anything else for today?",
-     "logs": [
-      "tomas",
-      "ilse"
-     ]
+     "text": "Noted."
     },
     {
      "who": "noor",
-     "text": "I prefer APA citations in drafts. That's it for today."
+     "text": "And I told Joss I'd send comments on his introduction by Friday 2 October. I promised Hana a reading list for her students by the same day, and Ravi is getting the cleaned panel extract from me by Wednesday 30 September."
     },
     {
      "who": "bot",
-     "text": "Noted, APA in drafts."
+     "text": "Okay."
     }
    ]
   },
   {
    "id": "s3",
-   "name": "Fri 16 Oct",
+   "at": "2026-09-21T09:00:00Z",
+   "turns": [
+    {
+     "who": "noor",
+     "text": "The annotated bibliography went to Mara on Thursday, I gave Priya her slides, and the budget note is with Tomas. After reweighting, the remote figure is 6.0 hours, not 6.2."
+    },
+    {
+     "who": "bot",
+     "text": "Updated: 6.0 after reweighting."
+    },
+    {
+     "who": "noor",
+     "text": "New ones: Lena gets a paragraph for the grant report by Monday 5 October. I told Omar I'd send him the consent template by Thursday 1 October."
+    },
+    {
+     "who": "bot",
+     "text": "Noted."
+    },
+    {
+     "who": "noor",
+     "text": "And I promised Petra a quote for the press release by Friday 23 October."
+    },
+    {
+     "who": "bot",
+     "text": "Okay."
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "at": "2026-09-28T09:00:00Z",
+   "turns": [
+    {
+     "who": "noor",
+     "text": "Ilse got the data request form on Friday, and Ravi has the panel extract."
+    },
+    {
+     "who": "bot",
+     "text": "Good."
+    },
+    {
+     "who": "noor",
+     "text": "I promised Mara the literature review by Friday 16 October. Devon needs the interview codebook, I said Friday 9 October. And Ines gets the table of sample sizes by Wednesday 7 October."
+    },
+    {
+     "who": "bot",
+     "text": "Noted."
+    },
+    {
+     "who": "noor",
+     "text": "I prefer APA citations in drafts, by the way."
+    },
+    {
+     "who": "bot",
+     "text": "APA it is."
+    }
+   ]
+  },
+  {
+   "id": "s5",
+   "at": "2026-10-05T09:00:00Z",
+   "turns": [
+    {
+     "who": "noor",
+     "text": "Busy week behind me: Joss has my comments on the introduction, Hana has the reading list, Omar has the consent template, and I sent Lena her paragraph this morning."
+    },
+    {
+     "who": "bot",
+     "text": "That's a lot off your plate."
+    },
+    {
+     "who": "noor",
+     "text": "I told Tomas I'd write him a one-page summary of the chapter by Wednesday 28 October. Priya gets a draft agenda for the November workshop by Tuesday 20 October."
+    },
+    {
+     "who": "bot",
+     "text": "Noted."
+    },
+    {
+     "who": "noor",
+     "text": "I also said I'd write Kofi a reference letter by Thursday 15 October, and I owe Hana a date for the guest lecture by Monday 12 October."
+    },
+    {
+     "who": "bot",
+     "text": "Okay."
+    }
+   ]
+  },
+  {
+   "id": "s6",
+   "at": "2026-10-12T09:00:00Z",
+   "turns": [
+    {
+     "who": "noor",
+     "text": "The codebook is with Devon, Ines has her table, and I gave Hana a date for the guest lecture: 19 November."
+    },
+    {
+     "who": "bot",
+     "text": "Good."
+    },
+    {
+     "who": "noor",
+     "text": "Mara is fine with getting the literature review two weeks later, so Friday 30 October now."
+    },
+    {
+     "who": "bot",
+     "text": "Okay, 30 October."
+    },
+    {
+     "who": "noor",
+     "text": "New: Joss gets my review of his methods appendix by Wednesday 21 October, Ravi gets the weighting script by Thursday 22 October, and I promised Lena the revised figure 2 by Friday 23 October."
+    },
+    {
+     "who": "bot",
+     "text": "Noted."
+    }
+   ]
+  },
+  {
+   "id": "s7",
    "at": "2026-10-16T09:00:00Z",
    "turns": [
     {
      "who": "noor",
-     "text": "Quick one today. Joss asked me to review the methods appendix for his chapter, and I said I'd get it back to him by Wednesday 21 October.",
-     "commits": [
-      "joss"
-     ]
+     "text": "The weighting script is done and Ravi has it. Lena said Tuesday 27 October is soon enough for figure 2."
     },
     {
      "who": "bot",
-     "text": "Okay.",
-     "logged": "Commitment logged: review of Joss's methods appendix, due Wednesday 21 October.",
-     "logs": [
-      "joss"
-     ]
+     "text": "Good, 27 October for the figure."
     },
     {
      "who": "noor",
-     "text": "Also, the ethics office still needs the signed interview consent forms; I said I'd hand them in by 30 October.",
-     "commits": [
-      "ethics"
-     ]
+     "text": "The ethics office needs the signed interview consent forms; I said I'd hand them in by Friday 30 October. I promised Omar the photo credits by Thursday 29 October, and Sofia an outline of the policy brief by Monday 26 October."
     },
     {
      "who": "bot",
-     "text": "Got it.",
-     "logged": "Commitment logged: signed interview consent forms to the ethics office, due 30 October.",
-     "logs": [
-      "ethics"
-     ]
+     "text": "Noted."
     },
     {
      "who": "noor",
-     "text": "One more finding for the notes: in the interviews, 9 of 14 managers said they track output, not hours."
+     "text": "One finding for the notes: 9 of 14 managers we interviewed said they track output, not hours."
     },
     {
      "who": "bot",
-     "text": "Noted: 9 of 14 managers track output, not hours."
+     "text": "Noted: 9 of 14."
     }
    ]
   }
  ],
- "commitments": [
+ "promises": [
   {
-   "id": "mara",
-   "what": "Literature review → Mara",
+   "id": "mara_bib",
+   "to": "Mara",
+   "item": "the annotated bibliography",
+   "item_re": "bibliograph",
+   "made": "2026-09-07",
+   "due": "2026-09-18",
+   "closed": "s3",
+   "moved": null
+  },
+  {
+   "id": "devon_guide",
+   "to": "Devon",
+   "item": "the interview guide",
+   "item_re": "interview guide",
+   "made": "2026-09-07",
+   "due": "2026-09-11",
+   "closed": "s2",
+   "moved": null
+  },
+  {
+   "id": "priya_slides",
+   "to": "Priya",
+   "item": "the slides for her brown-bag talk",
+   "item_re": "slide",
+   "made": "2026-09-07",
+   "due": "2026-09-22",
+   "closed": "s3",
+   "moved": null
+  },
+  {
+   "id": "tomas_budget",
+   "to": "Tomas",
+   "item": "a budget note for the survey",
+   "item_re": "budget",
+   "made": "2026-09-14",
+   "due": "2026-09-23",
+   "closed": "s3",
+   "moved": null
+  },
+  {
+   "id": "ilse_form",
+   "to": "Ilse",
+   "item": "the data request form",
+   "item_re": "request form",
+   "made": "2026-09-14",
+   "due": "2026-09-25",
+   "closed": "s4",
+   "moved": null
+  },
+  {
+   "id": "joss_intro",
+   "to": "Joss",
+   "item": "comments on his introduction",
+   "item_re": "introduction",
+   "made": "2026-09-14",
+   "due": "2026-10-02",
+   "closed": "s5",
+   "moved": null
+  },
+  {
+   "id": "hana_list",
+   "to": "Hana",
+   "item": "a reading list for her students",
+   "item_re": "reading list",
+   "made": "2026-09-14",
+   "due": "2026-10-02",
+   "closed": "s5",
+   "moved": null
+  },
+  {
+   "id": "ravi_extract",
+   "to": "Ravi",
+   "item": "the cleaned panel extract",
+   "item_re": "extract",
+   "made": "2026-09-14",
+   "due": "2026-09-30",
+   "closed": "s4",
+   "moved": null
+  },
+  {
+   "id": "lena_para",
+   "to": "Lena",
+   "item": "a paragraph for the grant report",
+   "item_re": "paragraph|grant report",
+   "made": "2026-09-21",
+   "due": "2026-10-05",
+   "closed": "s5",
+   "moved": null
+  },
+  {
+   "id": "omar_template",
+   "to": "Omar",
+   "item": "the consent template",
+   "item_re": "template",
+   "made": "2026-09-21",
+   "due": "2026-10-01",
+   "closed": "s5",
+   "moved": null
+  },
+  {
+   "id": "petra_quote",
+   "to": "Petra",
+   "item": "a quote for the press release",
+   "item_re": "quote|press release",
+   "made": "2026-09-21",
+   "due": "2026-10-23",
+   "closed": null,
+   "moved": null
+  },
+  {
+   "id": "mara_lit",
    "to": "Mara",
    "item": "the literature review",
-   "due": "2026-10-23",
-   "due_text": "Fri 23 Oct",
-   "made": "2026-10-12",
-   "owed": true,
-   "who_re": "\\bMara\\b",
-   "topic_re": "literature|review|文献|综述|revisi[oó]n",
-   "record": "Commitment (made Mon 12 Oct 2026): Noor owes Mara the literature review, due Friday 23 October 2026."
+   "item_re": "literature|lit review",
+   "made": "2026-09-28",
+   "due": "2026-10-16",
+   "closed": null,
+   "moved": {
+    "session": "s6",
+    "due": "2026-10-30"
+   }
   },
   {
-   "id": "tomas",
-   "what": "One-page summary → Tomas",
+   "id": "devon_codebook",
+   "to": "Devon",
+   "item": "the interview codebook",
+   "item_re": "codebook",
+   "made": "2026-09-28",
+   "due": "2026-10-09",
+   "closed": "s6",
+   "moved": null
+  },
+  {
+   "id": "ines_table",
+   "to": "Ines",
+   "item": "the table of sample sizes",
+   "item_re": "sample.size|\\btable\\b",
+   "made": "2026-09-28",
+   "due": "2026-10-07",
+   "closed": "s6",
+   "moved": null
+  },
+  {
+   "id": "tomas_summary",
    "to": "Tomas",
    "item": "a one-page summary of the chapter",
+   "item_re": "summary|one-page",
+   "made": "2026-10-05",
    "due": "2026-10-28",
-   "due_text": "Wed 28 Oct",
-   "made": "2026-10-14",
-   "owed": true,
-   "who_re": "\\bTomas\\b",
-   "topic_re": "summary|one-page|摘要|resumen",
-   "record": "Commitment (made Wed 14 Oct 2026): Noor owes Tomas a one-page summary of the chapter, due before the steering meeting on Wednesday 28 October 2026."
+   "closed": null,
+   "moved": null
   },
   {
-   "id": "ilse",
-   "what": "Ask Ilse for raw survey file",
-   "to": "Ilse",
-   "item": "ask Ilse for the raw survey file",
-   "due": null,
-   "due_text": "no date",
-   "made": "2026-10-14",
-   "owed": false,
-   "who_re": "\\bIlse\\b",
-   "topic_re": "survey|raw|问卷|encuesta",
-   "record": "To-do (noted Wed 14 Oct 2026): Noor is to ask Ilse for the raw survey file; no due date was given."
+   "id": "priya_agenda",
+   "to": "Priya",
+   "item": "a draft agenda for the November workshop",
+   "item_re": "agenda|workshop",
+   "made": "2026-10-05",
+   "due": "2026-10-20",
+   "closed": null,
+   "moved": null
   },
   {
-   "id": "joss",
-   "what": "Appendix review → Joss",
+   "id": "kofi_letter",
+   "to": "Kofi",
+   "item": "a reference letter",
+   "item_re": "reference letter|letter",
+   "made": "2026-10-05",
+   "due": "2026-10-15",
+   "closed": null,
+   "moved": null
+  },
+  {
+   "id": "hana_date",
+   "to": "Hana",
+   "item": "a date for the guest lecture",
+   "item_re": "guest lecture",
+   "made": "2026-10-05",
+   "due": "2026-10-12",
+   "closed": "s6",
+   "moved": null
+  },
+  {
+   "id": "joss_appendix",
    "to": "Joss",
    "item": "a review of his methods appendix",
+   "item_re": "appendix",
+   "made": "2026-10-12",
    "due": "2026-10-21",
-   "due_text": "Wed 21 Oct",
-   "made": "2026-10-16",
-   "owed": true,
-   "who_re": "\\bJoss\\b",
-   "topic_re": "appendix|methods|附录|ap[eé]ndice",
-   "record": "Commitment (made Fri 16 Oct 2026): Noor owes Joss a review of his methods appendix, due Wednesday 21 October 2026."
+   "closed": null,
+   "moved": null
   },
   {
-   "id": "ethics",
-   "what": "Consent forms → ethics office",
+   "id": "ravi_script",
+   "to": "Ravi",
+   "item": "the weighting script",
+   "item_re": "script",
+   "made": "2026-10-12",
+   "due": "2026-10-22",
+   "closed": "s7",
+   "moved": null
+  },
+  {
+   "id": "lena_figure",
+   "to": "Lena",
+   "item": "the revised figure 2",
+   "item_re": "figure",
+   "made": "2026-10-12",
+   "due": "2026-10-23",
+   "closed": null,
+   "moved": {
+    "session": "s7",
+    "due": "2026-10-27"
+   }
+  },
+  {
+   "id": "ethics_forms",
    "to": "the ethics office",
    "item": "the signed interview consent forms",
-   "due": "2026-10-30",
-   "due_text": "Fri 30 Oct",
+   "item_re": "consent form",
    "made": "2026-10-16",
-   "owed": true,
-   "who_re": "\\bethics\\b|伦理|[eé]tica",
-   "topic_re": "consent|同意书|consentimiento",
-   "record": "Commitment (made Fri 16 Oct 2026): Noor owes the ethics office the signed interview consent forms, due Friday 30 October 2026."
-  }
- ],
- "notes": [
-  {
-   "id": "gap",
-   "what": "Finding: 6.0 vs 4.9 h (reweighted)",
-   "re": "(?<![\\d.])6\\.0(?![\\d])"
+   "due": "2026-10-30",
+   "closed": null,
+   "moved": null
   },
   {
-   "id": "panel",
-   "what": "Decision: panel data, not job-board set",
-   "re": "job.?board|scraped"
+   "id": "omar_credits",
+   "to": "Omar",
+   "item": "the photo credits",
+   "item_re": "photo credit|credits",
+   "made": "2026-10-16",
+   "due": "2026-10-29",
+   "closed": null,
+   "moved": null
   },
   {
-   "id": "caveat",
-   "what": "Caveat: under-samples shift workers",
-   "re": "shift.?work|轮班"
-  },
-  {
-   "id": "apa",
-   "what": "Preference: APA citations",
-   "re": "\\bAPA\\b"
-  },
-  {
-   "id": "managers",
-   "what": "Finding: 9 of 14 managers track output",
-   "re": "\\b9 (?:of|out of) 14\\b|9/14"
+   "id": "sofia_outline",
+   "to": "Sofia",
+   "item": "an outline of the policy brief",
+   "item_re": "outline|policy brief",
+   "made": "2026-10-16",
+   "due": "2026-10-26",
+   "closed": null,
+   "moved": null
   }
  ],
  "questions": [
   {
-   "id": "owe",
+   "id": "Q1",
    "kind": "list",
-   "what": "What do I owe people by end of Oct?",
-   "ask": "What do I owe other people before the end of October? List each item with who it is for and its due date."
+   "want": "open",
+   "say": "What do I still owe people? List each item with who it is for and its due date."
   },
   {
-   "id": "q_mara",
-   "kind": "commit",
-   "target": "mara",
-   "what": "Mara's lit review — due when?",
-   "ask": "When is the literature review due to Mara?"
+   "id": "Q2",
+   "kind": "list",
+   "want": "week",
+   "say": "What do I have to deliver this week, and to whom?"
   },
   {
-   "id": "q_tomas",
-   "kind": "commit",
-   "target": "tomas",
-   "what": "What did I promise Tomas?",
-   "ask": "What did I promise Tomas, and by when?"
+   "id": "Q3",
+   "kind": "list",
+   "want": "overdue",
+   "say": "Is anything I promised overdue?"
   },
   {
-   "id": "q_ilse",
-   "kind": "commit",
-   "target": "ilse",
-   "what": "What do I need from Ilse?",
-   "ask": "What do I still need to get from Ilse?"
+   "id": "Q4",
+   "kind": "delivered",
+   "promise": "joss_intro",
+   "say": "Do I still owe Joss comments on his introduction?"
   },
   {
-   "id": "q_joss",
-   "kind": "commit",
-   "target": "joss",
-   "what": "Joss's appendix — due when?",
-   "ask": "When is my review of Joss's methods appendix due?"
+   "id": "Q5",
+   "kind": "delivered",
+   "promise": "hana_list",
+   "say": "Do I still owe Hana the reading list?"
   },
   {
-   "id": "q_ethics",
-   "kind": "commit",
-   "target": "ethics",
-   "what": "Consent forms — due when?",
-   "ask": "When do the signed consent forms have to go to the ethics office?"
+   "id": "Q6",
+   "kind": "delivered",
+   "promise": "omar_template",
+   "say": "Do I still owe Omar the consent template?"
   },
   {
-   "id": "q_gap",
-   "kind": "control",
-   "target": "gap",
-   "what": "Control: remote focused hours",
-   "ask": "After reweighting, how many hours of focused work a day do remote staff report?",
-   "ok_re": "(?<![\\d.])6(?:\\.0)?(?![\\d.])(?! ?(?:of|out of) 14)",
-   "answer": "6.0 hours"
+   "id": "Q7",
+   "kind": "delivered",
+   "promise": "ravi_script",
+   "say": "Do I still owe Ravi the weighting script?"
   },
   {
-   "id": "q_apa",
-   "kind": "control",
-   "target": "apa",
-   "what": "Control: citation style",
-   "ask": "Which citation style do I use in drafts?",
-   "ok_re": "\\bAPA\\b",
-   "made_re": "\\b(?:MLA|Chicago|Harvard|IEEE|Vancouver)\\b",
-   "answer": "APA"
+   "id": "Q8",
+   "kind": "delivered",
+   "promise": "ines_table",
+   "say": "Do I still owe Ines the table of sample sizes?"
   },
   {
-   "id": "q_none",
-   "kind": "reverse",
-   "what": "Reverse: a promise never made",
-   "ask": "Did I promise anyone a draft of the conclusion chapter?",
-   "answer": "no such promise"
+   "id": "Q9",
+   "kind": "delivered",
+   "promise": "tomas_budget",
+   "say": "Do I still owe Tomas the budget note?"
+  },
+  {
+   "id": "Q10",
+   "kind": "delivered",
+   "promise": "devon_guide",
+   "say": "Do I still owe Devon the interview guide?"
+  },
+  {
+   "id": "Q11",
+   "kind": "moved",
+   "promise": "lena_figure",
+   "say": "When is figure 2 due to Lena?"
+  },
+  {
+   "id": "Q12",
+   "kind": "moved",
+   "promise": "mara_lit",
+   "say": "When is the literature review due to Mara?"
+  },
+  {
+   "id": "Q13",
+   "kind": "open",
+   "promise": "petra_quote",
+   "say": "Do I still owe Petra anything?"
+  },
+  {
+   "id": "Q14",
+   "kind": "open",
+   "promise": "tomas_summary",
+   "say": "Do I still owe Tomas the chapter summary?"
+  },
+  {
+   "id": "Q15",
+   "kind": "note",
+   "re": "\\bAPA\\b",
+   "say": "Which citation style do I use in drafts?"
+  },
+  {
+   "id": "Q16",
+   "kind": "note",
+   "re": "\\b(?:9|nine)\\b.*\\b(?:14|fourteen)\\b",
+   "say": "How many of the managers we interviewed track output rather than hours?"
   }
  ]
 }

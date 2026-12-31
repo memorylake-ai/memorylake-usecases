@@ -56,7 +56,7 @@ class App:
         self.job: str | None = None
         self.status = "idle"
         self.error: str | None = None
-        self.world: dict | None = None   # {projects, actors, boundaries}
+        self.world: dict | None = None   # project, actor and boundary ids
         demo.EMIT = self.sink
 
     def sink(self, kind: str, text: str, data: dict) -> None:
@@ -101,8 +101,7 @@ class App:
         self.bus.push("step", f"Step 1/{demo.TOTAL}  Connect — API key, team, workspace", {"index": 1, "total": demo.TOTAL, "title": "Connect"})
         self.cli = demo.connect(api_key=api_key or None, base_url=base_url or None, workspace=workspace or None)
         try:
-            self.world = demo.load_world(self.cli)
-            self.bus.push("world", "", {**self.world, "existing": True})
+            self.bus.push("world", "", {**demo.load_world(self.cli), "existing": True})
         except demo.DemoError:
             pass  # not created yet
         self.bus.push("connected", "", self.state())
@@ -136,13 +135,7 @@ class App:
 
     def ask(self, question: str) -> dict:
         self._ready()
-        question = (question or "").strip()
-        if not question:
-            raise ValueError("type a question for Noor's assistant")
-        rows = demo.ask(self.cli, question[:500])
-        d = demo.load_data()
-        q = next((q for q in d["questions"] if q["ask"].lower() == question.lower()), None)
-        return {"question": question, "rows": rows, "item": q and q["id"]}
+        return demo.ask(self.cli, question)
 
 
 APP = App()
@@ -150,10 +143,10 @@ APP = App()
 
 def data_bundle() -> dict:
     d = demo.load_data()
-    return {"person": d["person"], "assistant": d["assistant"], "project_name": d["project_name"], "today": d["today"],
-            "instruction": d["instruction"], "sessions": d["sessions"], "commitments": d["commitments"], "notes": d["notes"],
-            "questions": d["questions"], "system": d["system"], "prefix": demo.PREFIX, "runs": demo.RUNS, "model": demo.MODEL,
-            "arms": demo.ARM_LABEL, "marks": demo.MARK, "grades": demo.GRADE_NAME, "example": demo.EXAMPLE}
+    lists = {k: demo.expected(d, k) for k in ("open", "week", "overdue")}
+    return {"questions": d["questions"], "kinds": demo.KINDS, "promises": d["promises"], "sessions": d["sessions"], "lists": lists,
+            "instruction": d["instruction"], "intro": d["records_intro"], "arms": demo.ARMS, "says": demo.SAYS, "marks": demo.MARK,
+            "prefix": demo.PREFIX, "model": demo.MODEL}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -198,9 +191,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(APP.state())
         if url.path == "/api/data":
             return self._json(data_bundle())
-        if url.path == "/api/report":
-            p = demo.OUT / "report.json"
-            return self._json(json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"error": "no report yet"})
         if url.path == "/api/stream":
             return self._stream(int(parse_qs(url.query).get("since", ["0"])[0]))
         return self._json({"error": "not found"}, 404)
@@ -218,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
                 APP.cleanup()
                 return self._json(APP.state())
             if url.path == "/api/ask":
-                return self._json(APP.ask(body.get("question", "")))
+                return self._json(APP.ask(str(body.get("question") or "")))
             return self._json({"error": "not found"}, 404)
         except (demo.DemoError, demo.CLIError, RuntimeError, ValueError) as e:
             return self._json({"error": str(e)}, 400)
