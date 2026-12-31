@@ -228,10 +228,10 @@
     const r = await api("/api/ask", { customer: S.ask.customer, q });
     if (!r) { box.innerHTML = ""; return; }
     const n = r.naive;
-    S.ask.html = `<div class="grid">
-      <div><h2>By symptom only · top 3</h2>${n.hits.map((h, i) => `<div class="memfact ${i === 0 ? "new" : ""}"><span class="mk">${i + 1}</span><span class="body"><b>${esc(h.ki || "—")}</b> ${esc(h.text)}</span></div>`).join("") || '<p class="muted">nothing</p>'}</div>
-      <div><h2>With ${esc(r.name)}'s memory</h2>${r.symptom ? checkCard(r, false) : '<p class="muted">No known issue is close to this text: escalate it as a new issue.</p>'}</div>
-      ${(r.replies || []).filter((x) => x.reply).map((x) => `<div class="card reply"><h2 style="margin-top:0">The assistant, ${esc(ARMS.find((a) => a[0] === x.arm)[1])} ${x.verdict ? vpill(x.verdict) : ""}</h2><p class="small" style="white-space:pre-wrap">${esc(x.reply)}</p></div>`).join("")}</div>`;
+    const replies = (r.replies || []).filter((x) => x.reply);
+    S.ask.html = `${replies.length ? `<div class="grid">${replies.map((x) => `<div class="card reply ${x.arm === "checked" ? "mine" : ""}"><h2 style="margin-top:0">The assistant, ${esc(ARMS.find((a) => a[0] === x.arm)[1])} ${x.verdict ? vpill(x.verdict) : ""}</h2><p class="small" style="white-space:pre-wrap">${esc(x.reply)}</p></div>`).join("")}</div>` : ""}
+      <div class="grid"><div><h2>By symptom only · top 3</h2>${n.hits.map((h, i) => `<div class="memfact ${i === 0 ? "new" : ""}"><span class="mk">${i + 1}</span><span class="body"><b>${esc(h.ki || "—")}</b> ${esc(h.text)}</span></div>`).join("") || '<p class="muted">nothing</p>'}</div>
+      <div><h2>With ${esc(r.name)}'s memory</h2>${r.symptom ? checkCard(r, false) : '<p class="muted">No known issue is close to this text: escalate it as a new issue.</p>'}</div></div>`;
     if (document.body.contains(box)) box.innerHTML = S.ask.html; else if (S.view === "ask") renderStage();
   }
   async function api(path, body) {
