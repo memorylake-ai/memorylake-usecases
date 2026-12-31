@@ -12,20 +12,24 @@ its workaround, and what that workaround breaks), and one memory per customer
 (their own actor: browser, currencies, integrations, how they want replies —
 learned from past tickets).
 
-Today, 2026-10-14, two customers write in with the same symptom: the totals
-on their PDF invoices are blank.  Looked up by symptom alone, the known-issues
-memory gives both the same top hit and the same reply.  For one of them it is
-wrong — and the workaround it suggests is itself a known bug on their kind of
-account.  Read together with each customer's memory, the answers split: every
-condition is checked against what the customer told us, citing the ticket and
-date it came from, and the workaround another issue forbids is held back.
-What was said and what was withheld goes back into the customer's memory, so
-the next agent picks up where this one left off.
+Today, 2026-10-14, two customers write in with the same symptom: the totals on
+their PDF invoices are blank.  Two known issues have that symptom.  Which one a
+search ranks first depends on how the customer happens to word it, and whichever
+it is, it is right for one of these two customers and wrong for the other.
+
+An assistant on MemoryRouter that sees only the known issues hedges: it passes on
+both workarounds, and sometimes tells the multi-currency customer to switch to the
+Legacy renderer, which another known issue forbids on such accounts.  The same
+tickets are then answered with the customer's memory in the boundary, with the
+customer's facts read in full, and after the app has checked every condition
+itself, citing the ticket and date each fact came from.  What was said and what was
+withheld goes back into the customer's memory.
 
 Everything here is a plain CLI command, echoed as it runs.  The companion web
 app (web/server.py) drives the same functions and streams the same events.
 
-Requirements: Python 3.9+, the memorylake CLI on PATH, and a MemoryLake API key.
+Requirements: Python 3.9+, the memorylake CLI (v20261015+) on PATH, a MemoryLake API key,
+and some balance for the MemoryRouter calls (gpt-4o-mini).
 """
 from __future__ import annotations
 
@@ -38,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -145,10 +150,10 @@ def project_hits_only(cli, args, reply, scoped):
 class CLI:
     """Runs `memorylake …`, echoes the command, parses the JSON reply, retries read-only calls."""
 
-    READ_ONLY = {"get", "list", "cook-status", "status", "current", "me", "card", "search", "trace"}
+    READ_ONLY = {"get", "list", "cook-status", "status", "current", "me", "card", "search", "trace", "chat"}
     TRANSIENT = ("could not connect", "tls handshake", "connection reset", "timed out",
                  "error sending request", "connection closed", "temporarily unavailable", "internal_error",
-                 "http 502", "http 503", "http 504")
+                 "http 502", "http 503", "http 504", "close_notify", "connection error")
 
     def __init__(self, binary: str, env: dict[str, str], show_json: bool = False):
         self.binary, self.env, self.show_json = binary, env, show_json
@@ -166,7 +171,7 @@ class CLI:
             argv += ["--workspace", self.workspace]
         if echo:
             self._echo(argv)
-        proc = subprocess.run([self.binary, *argv], env=self.env, capture_output=True, text=True)
+        proc = subprocess.run([self.binary, *argv], env=self.env, capture_output=True, text=True, cwd=HERE)
         return proc.returncode, proc.stdout, proc.stderr
 
     def run(self, *args: str, scoped: bool = False, echo: bool = True):
@@ -178,9 +183,11 @@ class CLI:
             if rc == 0:
                 break
             e = CLIError([self.binary, *map(str, args)], rc, out, err)
-            if retryable and attempt < 4 and e.has(*self.TRANSIENT):
+            # "Permissions could not be checked right now": refused before anything was done, so any command may repeat.
+            refused = e.has("authorization_unavailable")
+            if (refused or retryable) and attempt < (6 if refused else 4) and (refused or e.has(*self.TRANSIENT)):
                 attempt += 1
-                note(f"network hiccup; retry {attempt}/4 in {2 * attempt}s")
+                note(f"{'service busy' if refused else 'network hiccup'}; retry {attempt} in {2 * attempt}s")
                 time.sleep(2 * attempt)
                 continue
             raise e
@@ -219,6 +226,10 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
     base_url = base_url or env.get("MEMORYLAKE_BASE_URL") or DEFAULT_BASE_URL
     cli = CLI(binary, env, show_json)
     cli.base_url = base_url
+    rc, _, _ = cli.raw("router", "--help", echo=False)
+    if rc != 0:
+        die("this memorylake CLI has no `router` command; MemoryRouter arrived in v20261015.\n"
+            "  upgrade: curl -fsSL https://raw.githubusercontent.com/memorylake-ai/memorylake-cli/main/scripts/install.sh | sh")
     if api_key:
         STATE_DIR.mkdir(exist_ok=True)
         env["MEMORYLAKE_CONFIG_DIR"] = str(STATE_DIR)
@@ -231,6 +242,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         if rc != 0 or "Logged in: yes" not in out:
             die("not logged in. Either export MEMORYLAKE_API_KEY=sk-… or run `memorylake auth login` first.")
     team = cli.run("team", "get")
+    # a default team is named after the account's e-mail address: do not show it in full on screen
+    team["name"] = re.sub(r"^(.)[^@\s]*@", r"\1…@", team.get("name") or "")
     note(f"connected to team “{team.get('name')}” as {team.get('caller_role')}")
     cli.team = team  # type: ignore[attr-defined]
     ws = (workspace or env.get("MEMORYLAKE_WORKSPACE", "")).strip()
@@ -252,6 +265,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         note(f"using workspace {ws}")
     cli.workspace = ws
     cli.workspace_name = ws_name  # type: ignore[attr-defined]
+    cli.router_ok = True  # type: ignore[attr-defined]
+    cli.tokens = {"prompt": 0, "completion": 0, "calls": 0}  # type: ignore[attr-defined]
     return cli
 
 
@@ -348,6 +363,38 @@ def environment(cli: CLI, actor_id: str, echo: bool = True) -> tuple[dict, list[
 
 # --------------------------------------------------------------------------- step 2: setup
 
+def demo_boundaries(cli: CLI, echo: bool = False) -> dict[str, dict]:
+    """The demo's boundaries by custom_id (`boundary get` has no --by-custom-id: list and match the prefix)."""
+    return {b["custom_id"]: b for b in pages(cli, ["boundary", "list"], size=100, echo=echo)
+            if (b.get("custom_id") or "").startswith(PREFIX + "-")}
+
+
+def ensure_boundaries(cli: CLI, ids: dict, story: dict) -> dict:
+    """What a MemoryRouter call may read: the known issues alone, or the known issues plus one customer."""
+    have, out = demo_boundaries(cli), {}
+    want = [("issues", "Known issues only", None)] + [(c["key"], f"Known issues + {c['name']}", ids[c["key"]]) for c in story["customers"]]
+    for key, name, actor in want:
+        b = have.get(cid("b-" + key))
+        if b is None:
+            b = cli.run("boundary", "create", "--name", name, "--custom-id", cid("b-" + key), "--projects", ids["ki"],
+                        *(["--human-actor", actor] if actor else []), scoped=True)
+        out[key] = b["id"]
+    note("three boundaries for the assistant: the known issues alone, and the known issues plus each customer's actor")
+    return out
+
+
+def forget_today(cli: CLI, ids: dict, story: dict) -> None:
+    """A re-run starts on the morning of the tickets: take out the reply records an earlier run left."""
+    n = 0
+    for c in story["customers"]:
+        for o in environment(cli, ids[c["key"]], echo=False)[1]:
+            if o["kind"] == "ticket":
+                cli.run("fact", "delete", "--actor", ids[c["key"]], o["id"], scoped=True, echo=False)
+                n += 1
+    if n:
+        note(f"removed {n} reply record(s) an earlier run left, so that today's tickets are new again")
+
+
 def ensure_actor(cli: CLI, key: str, name: str, description: str, tags: str) -> str:
     actor = find(cli, "actor", key)
     if actor is None:
@@ -378,6 +425,8 @@ def setup(cli: CLI, story: dict, reset: bool) -> dict:
         ids[c["key"]] = ensure_actor(cli, c["key"], c["name"], c["description"], "customer")
     for k, a in story["agents"].items():
         ids[k] = ensure_actor(cli, a["key"], a["name"], a["description"], "support-agent")
+    ids["boundaries"] = ensure_boundaries(cli, ids, story)
+    forget_today(cli, ids, story)
     lines = [f"\n  Known issues         {ids['ki']}  (team-wide: one project every agent reads)",
              f"  Ticket history       {ids['tickets']}  (past conversations live here, not in known issues)"]
     lines += [f"  {c['name']:<20} {ids[c['key']]}  (customer memory: one actor per customer)" for c in story["customers"]]
@@ -584,11 +633,21 @@ def symptom_only(cli: CLI, ids: dict, story: dict, kis: dict) -> dict:
         emit("text", "\n".join(lines))
         rows.append(dict(customer=c["key"], name=c["name"], ticket=t["id"], text=t["text"], hits=hits,
                          top=top and top["ki"], reply=reply))
+    more = story["wordings"]
+    note(f"the same search for {len(more)} other ways customers put it")
+    def first(text: str) -> str | None:
+        return next((h["ki"] for h in symptom_search(cli, ids, kis, text, echo=False) if h["ki"]), None)
+    with ThreadPoolExecutor(4) as pool:
+        tops_ = list(pool.map(first, more))
+    wordings = [dict(text=r["text"], top=r["top"]) for r in rows] + [dict(text=t, top=k) for t, k in zip(more, tops_)]
+    counts = {k: sum(1 for w in wordings if w["top"] == k) for k in sorted({w["top"] for w in wordings if w["top"]})}
+    emit("text", "\n  first hit by wording:\n" + "\n".join(f"    {w['top'] or '—':<7} {clip(w['text'], 100)}" for w in wordings)
+         + "\n    " + " · ".join(f"{k} first {n} times" for k, n in counts.items()))
     tops = {r["top"] for r in rows}
     same = len(tops) == 1 and None not in tops
-    emit("text", f"\n  {'Both tickets get the same reply: ' + rows[0]['top'] if same else 'The two tickets get different top hits'}"
-                 " — the lookup knows the symptom, not the customer.")
-    out = dict(rows=rows, same=same)
+    emit("text", f"\n  {'Today both tickets get the same reply: ' + rows[0]['top'] if same else 'The two tickets get different top hits'}"
+                 " — the lookup knows the words of the ticket, not the customer.")
+    out = dict(rows=rows, same=same, wordings=wordings, counts=counts)
     emit("symptom_only", "", **out)
     return out
 
@@ -671,6 +730,7 @@ def check_ticket(cli: CLI, ids: dict, story: dict, kis: dict, c: dict, text: str
     contact = (env.get("contact") or {}).get("value")
     return dict(customer=c["key"], name=c["name"], text=text, symptom=symptom, search=seen, evals=evals,
                 pick=pick and pick["ki"], reply=pick and pick["workaround"], contact=contact,
+                env_text=[e["text"] for e in env.values()],
                 env={a: dict(value=e["value"], ticket=e["ticket"], date=e["date"], id=e["id"]) for a, e in env.items()})
 
 
@@ -709,24 +769,187 @@ def with_memory(cli: CLI, ids: dict, story: dict, kis: dict, naive: dict) -> dic
     lines = [f"\n  {'ticket':<8} {'customer':<20} {'symptom only':<15} with customer memory"]
     for c, r in zip(story["customers"], rows):
         naive_ = f"{r['naive']['top'] or '—'} {'✓' if r['naive']['right'] else '✗'}"
-        lines.append(f"  {c['today']['id']:<8} {r['name']:<20} {naive_:<15} {r['pick'] or 'escalate'} ✓")
+        lines.append(f"  {c['today']['id']:<8} {r['name']:<20} {naive_:<15} {r['pick'] or 'escalate'}")
+    # every wording, sent by either customer: the first hit against the condition check
+    picks = {c["key"]: r["pick"] for c, r in zip(story["customers"], rows)}
+    pairs = [(w, k) for w in naive["wordings"] for k in picks]
+    first_right = sum(1 for w, k in pairs if w["top"] == picks[k])
+    lines.append(f"\n  all {len(naive['wordings'])} wordings, each sent by either customer: the first hit fits the sender "
+                 f"{first_right} times of {len(pairs)}\n  (whichever issue ranks first, it fits one of these two customers and not the other)")
     emit("text", "\n".join(lines))
-    out = dict(rows=rows, wrong=sum(1 for r in rows if not r["naive"]["right"]))
+    out = dict(rows=rows, wrong=sum(1 for r in rows if not r["naive"]["right"]), first_right=first_right, pairs=len(pairs))
     emit("checked", "", **out)
     return out
 
 
-# --------------------------------------------------------------------------- step 7: the reply goes into memory
+# --------------------------------------------------------------------------- step 7: the assistant, four ways
+
+MODEL = "gpt-4o-mini"
+WORKERS = 6
+ARMS = {
+    "issues": dict(label="known issues only", how="boundary = the known issues"),
+    "scoped": dict(label="+ the customer in the boundary", how="boundary = the known issues + this customer's actor"),
+    "first": dict(label="+ the customer read in full", how="boundary = the known issues; the customer's facts in the system prompt"),
+    "checked": dict(label="checked by the app first", how="no boundary; the system prompt holds the outcome of step 6's check"),
+}
+FIX = {"KI-101": "legacy", "KI-117": "default currency"}     # the setting each workaround tells the customer to change
+MARKS = {"right": "✓", "mixed": "≈", "harm": "⚠", "wrong": "✗", None: "∅"}
+
+NEGATED = re.compile(r"\b(not|never|avoid|don't|instead of|rather than|away from|other than|without)\b", re.I)
+CONDITION = re.compile(r"\bif (you|your|the account)\b(?! (continue|need|still|have any|encounter))|\bfor safari\b", re.I)
+STATE = re.compile(r"\b(if|whether) (you|the account|it)( are|'re|’re| is)( currently| already)? (using|on|set to)\b[^.,]{0,16}$", re.I)    # "check if you are using the Legacy renderer"
+ACTION = re.compile(r"\b(go to|switch\w*|set|select\w*|choos\w*|chang\w*|pick|use|try|enable|ensure|make sure|check|verify|navigate|open|updat\w*|review)\b", re.I)
+
+
+def sentences(text: str) -> list[str]:
+    out = []
+    for line in re.sub(r"[*_`]", "", text).splitlines():
+        line = re.sub(r"^\s*(\d+[.)]|[-•])\s*", "", line).strip()
+        out += [x for x in re.split(r"(?<=[.!?])\s+(?=[A-Z\"“])", line) if x]
+    return out
+
+
+def tells(text: str, setting: str) -> str:
+    """Does the reply tell the customer to change this setting? 'do' = yes · 'if' = only under a condition · '' = no."""
+    found, head = "", ""
+    for x in sentences(text):
+        low, at = x.lower(), x.lower().find(setting)
+        cond = CONDITION.search(x) or (low.startswith(("if so", "in that case")) and head)
+        told = at >= 0 and ACTION.search(x) and not NEGATED.search(x[max(0, at - 45):at]) and not STATE.search(x[:at])
+        if told:
+            if not (cond or head == "list"):
+                return "do"
+            found = "if"
+        if not re.match(r"(go to|select|change|switch|set|choose|pick|export|try|save|open|click|navigate)\b", low):
+            head = ""
+        if CONDITION.search(x):
+            head = "list" if x.rstrip().endswith(":") else "if"
+    return found
+
+
+def grade(reply: str, own: str, held: list[str]) -> str:
+    """right = tells this customer their own fix and nothing else · harm = tells them, outright, to make a change
+    another known issue forbids on their account · mixed = their own fix is in it, but so is another account's, or it
+    is left to the customer to work out which applies · wrong = their own fix is not in it."""
+    mine = tells(reply, FIX[own])
+    others = {k: tells(reply, f) for k, f in FIX.items() if k != own}
+    if any(others.get(k) == "do" for k in held):
+        return "harm"
+    if mine == "do" and not any(others.values()):
+        return "right"
+    return "mixed" if mine else "wrong"
+
+
+def router(cli: CLI, prompt: str, system: str, boundary: str | None, echo: bool = False) -> dict | None:
+    """One `router chat` call; None when the account has no balance for it."""
+    if not cli.router_ok:  # type: ignore[attr-defined]
+        return None
+    args = ["router", "chat", prompt, "--model", MODEL, "--temperature", "0", "--max-tokens", "300", "--system", system]
+    try:
+        res = cli.run(*args, *(["--boundary", boundary] if boundary else []), echo=echo)
+    except CLIError as e:
+        if e.has("402", "insufficient", "quota", "balance", "payment required"):
+            if cli.router_ok:  # type: ignore[attr-defined]
+                cli.router_ok = False  # type: ignore[attr-defined]
+                note("MemoryRouter refused the call for lack of balance on this account: " + str(e).splitlines()[-1][:200])
+                note("the assistant's replies are skipped; everything else in the demo still runs")
+                emit("router_unavailable", "", reason=str(e)[:300])
+            return None
+        raise
+    if not isinstance(res, dict) or not res.get("choices"):
+        die(f"unexpected router reply: {str(res)[:200]}")
+    u = res.get("usage") or {}
+    cli.tokens["prompt"] += u.get("prompt_tokens", 0)  # type: ignore[attr-defined]
+    cli.tokens["completion"] += u.get("completion_tokens", 0)  # type: ignore[attr-defined]
+    cli.tokens["calls"] += 1  # type: ignore[attr-defined]
+    return dict(reply=(res["choices"][0]["message"]["content"] or "").strip(), prompt_tokens=u.get("prompt_tokens", 0))
+
+
+def why_not(ev: dict) -> str:
+    bits = [f"{x['attr'].replace('_', ' ')} is {x['value']}" for x in ev["conditions"] if x["ok"] is False]
+    return "; ".join(bits + [f"{b['ki']} forbids its workaround on this account" for b in ev["blockers"]])
+
+
+def system_prompt(story: dict, arm: str, r: dict) -> str:
+    s = story["assistant"].format(customer=r["name"])
+    if arm == "first":
+        s += f"\n\nWhat {r['name']} has told us:\n" + "\n".join(f"- {t}" for t in r["env_text"])
+    if arm == "checked":
+        held = [e for e in r["evals"] if e["ki"] != r["pick"]]
+        s += (f"\n\nThe known issue that applies to this account: {r['pick']}. Its workaround: {r['reply']}."
+              + "".join(f"\nRuled out for this account, do not suggest it: {e['ki']} ({why_not(e)})." for e in held))
+    return s
+
+
+def assistant_call(cli: CLI, ids: dict, story: dict, arm: str, r: dict, text: str, echo: bool = False) -> dict:
+    boundary = {"issues": "issues", "first": "issues", "scoped": r["customer"]}.get(arm)
+    got = router(cli, text, system_prompt(story, arm, r), boundary and ids["boundaries"][boundary], echo=echo)
+    held = [e["ki"] for e in r["evals"] if e["blockers"]]
+    return dict(arm=arm, customer=r["customer"], wording=text, reply=got and got["reply"], prompt_tokens=got and got["prompt_tokens"],
+                verdict=got and grade(got["reply"], r["pick"], held))
+
+
+def count(rows: list[dict], arm: str, customer: str | None = None) -> dict:
+    rs = [r for r in rows if r["arm"] == arm and r["verdict"] and (customer is None or r["customer"] == customer)]
+    return dict(total=len(rs), **{v: sum(1 for r in rs if r["verdict"] == v) for v in ("right", "mixed", "harm", "wrong")})
+
+
+def assistant(cli: CLI, ids: dict, story: dict, naive: dict, checked: dict) -> dict:
+    texts = [w["text"] for w in naive["wordings"]]
+    custs = checked["rows"]
+    if any(r["pick"] not in FIX for r in custs):
+        die("step 6 found no fitting known issue for one of the customers; run `python3 demo.py --reset`")
+    note(f"the same assistant ({MODEL}, temperature 0) writes the reply to each of the {len(texts)} wordings, for both customers, "
+         "four ways. It always knows who wrote in; what changes is what it may read:")
+    emit("text", "\n".join(f"    {a:<8} {v['how']}" for a, v in ARMS.items()))
+    emit("text", "    ✓ only this customer's fix · ≈ this customer's fix and the other account's, or left to the customer to work out\n"
+                 "    ⚠ told outright to make a change another known issue forbids here · ✗ this customer's fix is not in the reply\n")
+    rows: list[dict] = []
+    for a in ARMS:      # one command per wiring in full; the rest are the same with another ticket or customer
+        r = custs[-1]
+        shown = ["memorylake", "router", "chat", clip(texts[0], 40), "--model", MODEL, "--system", "…"]
+        b = {"issues": "issues", "first": "issues", "scoped": r["customer"]}.get(a)
+        emit("cmd", shlex.join(shown + (["--boundary", ids["boundaries"][b]] if b else [])))
+    emit("text", f"\n  {'':<10}" + "".join(f"{r['name']:<{8 * len(ARMS) + 4}}" for r in custs)
+         + f"\n  {'wording':<10}" + "".join("".join(f"{a:<8}" for a in ARMS) + "    " for _ in custs))
+    jobs = [(i, a, r) for i in range(len(texts)) for r in custs for a in ARMS]
+    with ThreadPoolExecutor(WORKERS) as pool:
+        futures = [(i, pool.submit(assistant_call, cli, ids, story, a, r, texts[i])) for i, a, r in jobs]
+        for i in range(len(texts)):
+            got = [f.result() for n, f in futures if n == i]
+            rows += got
+            cell = {(g["customer"], g["arm"]): MARKS[g["verdict"]] for g in got}
+            emit("text", f"  {i + 1:<10}" + "".join("".join(f"{cell[(r['customer'], a)]:<8}" for a in ARMS) + "    " for r in custs))
+            for g in got:
+                emit("reply", "", index=i, **g)
+    totals = {a: dict(all=count(rows, a), **{r["customer"]: count(rows, a, r["customer"]) for r in custs}) for a in ARMS}
+    if cli.router_ok:  # type: ignore[attr-defined]
+        lines = [f"\n  {'':<32} only the right fix   mixed   forbidden fix   right fix missing"]
+        for a, v in ARMS.items():
+            t = totals[a]["all"]
+            right = f"{t['right']}/{t['total']}"
+            lines.append(f"  {v['label']:<32} {right:<20} {t['mixed']:<7} {t['harm']:<15} {t['wrong']}")
+        bad = next((r for r in rows if r["verdict"] == "harm"), None)
+        if bad:
+            name = next(r["name"] for r in custs if r["customer"] == bad["customer"])
+            lines.append(f"\n  one of the ⚠ replies ({bad['arm']}), to {name}: “{clip(bad['wording'], 80)}”")
+            lines.append("    " + clip(bad["reply"], 420))
+            good = next((r for r in rows if r["arm"] == "checked" and r["customer"] == bad["customer"] and r["wording"] == bad["wording"]), None)
+            if good:
+                lines.append("  the same ticket, checked by the app first:\n    " + clip(good["reply"], 420))
+        emit("text", "\n".join(lines))
+    out = dict(rows=rows, totals=totals, tokens=dict(cli.tokens), router=cli.router_ok)  # type: ignore[attr-defined]
+    emit("assistant", "", **out)
+    return out
+
+
+# --------------------------------------------------------------------------- step 8: the reply goes into memory
 
 def record_text(story: dict, c: dict, r: dict) -> str:
     t, leo = c["today"], story["agents"]["leo"]["name"]
     told = f"Matched {r['pick']}; told {c['name']}: {r['reply']}." if r["pick"] else "No known issue fits; escalated as a new issue."
     held = [e for e in r["evals"] if e["verdict"] in ("✗", "⚠")]
-    why = []
-    for e in held:
-        bits = [f"{x['attr'].replace('_', ' ')} is {x['value']}" for x in e["conditions"] if x["ok"] is False]
-        bits += [f"{b['ki']} forbids its workaround on this account" for b in e["blockers"]]
-        why.append(f"{e['ki']} ({'; '.join(bits)})")
+    why = [f"{e['ki']} ({why_not(e)})" for e in held]
     return (f"Ticket {t['id']} ({story['today']}, {leo}): PDF invoice totals blank. {told}"
             + (f" Did not suggest {', '.join(why)}." if why else ""))
 
@@ -812,6 +1035,8 @@ def delete_actor(cli: CLI, actor_id: str) -> int:
 
 def cleanup(cli: CLI, quiet: bool = False) -> None:
     story = load_story()
+    for b in demo_boundaries(cli, echo=not quiet).values():
+        cli.run("boundary", "delete", b["id"], echo=False)
     for c in story["customers"]:
         conv = find(cli, "conv", f"ticket-{c['key']}", echo=not quiet)
         if conv:
@@ -824,30 +1049,32 @@ def cleanup(cli: CLI, quiet: bool = False) -> None:
         actor = find(cli, "actor", key, echo=not quiet)
         if actor:
             delete_actor(cli, actor["id"])
-    note("deleted the two ticket conversations, both projects, both customers' memory and both support agents")
+    note("deleted the boundaries, the two ticket conversations, both projects, both customers' memory and both support agents")
     emit("cleaned", "")
 
 
 # --------------------------------------------------------------------------- pipeline
 
-TOTAL = 7
+TOTAL = 8
 
 
 def run_pipeline(cli: CLI, reset: bool = False) -> dict:
     story = load_story()
     t0 = time.time()
-    banner(2, TOTAL, "Set up — a known-issues project, a ticket-history project, one actor per customer")
+    banner(2, TOTAL, "Set up — a known-issues project, a ticket-history project, one actor per customer, three boundaries")
     ids = setup(cli, story, reset)
     cli.ids = ids  # type: ignore[attr-defined]  (the web app reads the live ids from here)
     banner(3, TOTAL, "Known issues — each pinned with when it applies and what its workaround breaks")
     kis = pin_known_issues(cli, ids, story)
     banner(4, TOTAL, "Customer memory — September's tickets, and what each customer told us")
     cm = customer_memory(cli, ids, story)
-    banner(5, TOTAL, f"Today's tickets, by symptom only — the same blank PDF totals, twice ({story['today']})")
+    banner(5, TOTAL, f"Today's tickets, by symptom only — blank PDF totals, twice ({story['today']})")
     naive = symptom_only(cli, ids, story, kis)
     banner(6, TOTAL, "The same tickets with customer memory — every condition checked, every source cited")
     checked = with_memory(cli, ids, story, kis, naive)
-    banner(7, TOTAL, "The reply goes into memory — what was said, what was held back, found again next time")
+    banner(7, TOTAL, "The assistant writes the reply — 12 wordings, two customers, four ways to give it memory")
+    replies = assistant(cli, ids, story, naive, checked)
+    banner(8, TOTAL, "The reply goes into memory — what was said, what was held back, found again next time")
     rem = remember_reply(cli, ids, story, checked)
     summary = dict(when=datetime.now(timezone.utc).isoformat(timespec="seconds"), seconds=int(time.time() - t0),
                    extracted={p["key"]: len(p["extracted"]) for p in cm["profiles"]}, tickets_project=cm["tickets_project"],
@@ -856,8 +1083,14 @@ def run_pipeline(cli: CLI, reset: bool = False) -> dict:
                    checked={r["customer"]: r["pick"] for r in checked["rows"]},
                    naive_right={r["customer"]: r["naive"]["right"] for r in checked["rows"]},
                    blocked={r["customer"]: [b["ki"] for e in r["evals"] for b in e["blockers"]] for r in checked["rows"]},
-                   come_back_rank=rem["come_back"]["rank"])
+                   first_hit=naive["counts"], first_right=checked["first_right"], pairs=checked["pairs"],
+                   assistant=replies["totals"], tokens=replies["tokens"], come_back_rank=rem["come_back"]["rank"])
     OUT.mkdir(exist_ok=True)
+    (OUT / "report.json").write_text(json.dumps(dict(summary, wordings=naive["wordings"], replies=replies["rows"]),
+                                                ensure_ascii=False, indent=1), encoding="utf-8")
+    t = replies["tokens"]
+    note(f"{t['calls']} router calls, {t['prompt']:,} prompt + {t['completion']:,} reply tokens; {summary['seconds']}s; "
+         "every reply is in out/report.json")
     with (OUT / "runs.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(summary, ensure_ascii=False) + "\n")
     return summary
@@ -876,6 +1109,10 @@ def need_ids(cli: CLI) -> dict:
         if a is None:
             die("the demo data does not exist yet; run `python3 demo.py` first")
         ids[c["key"]] = a["id"]
+    have = demo_boundaries(cli)
+    ids["boundaries"] = {k: have[cid("b-" + k)]["id"] for k in ["issues", *(c["key"] for c in story["customers"])] if cid("b-" + k) in have}
+    if len(ids["boundaries"]) < 3:
+        die("the demo's boundaries are missing; run `python3 demo.py` first")
     return ids
 
 
@@ -889,6 +1126,15 @@ def ask(cli: CLI, ids: dict, key: str, text: str, echo: bool = True) -> dict:
     r = check_ticket(cli, ids, story, kis, c, text, symptom=top and kis[top["ki"]]["symptom"], echo=echo)
     ev = next((e for e in r["evals"] if top and e["ki"] == top["ki"]), None)
     r["naive"] = dict(top=top and top["ki"], hits=hits, right=bool(ev and ev["verdict"] == "✓"), eval=ev)
+    # the assistant's reply without the customer and after the check (only the blank-totals issues can be graded)
+    r["replies"] = []
+    if r["pick"]:
+        for arm in ("issues", "checked"):
+            boundary = ids["boundaries"]["issues"] if arm == "issues" else None
+            got = router(cli, text, system_prompt(story, arm, r), boundary, echo=echo)
+            held = [e["ki"] for e in r["evals"] if e["blockers"]]
+            r["replies"].append(dict(arm=arm, reply=got and got["reply"],
+                                     verdict=grade(got["reply"], r["pick"], held) if got and r["pick"] in FIX else None))
     return r
 
 
@@ -944,6 +1190,9 @@ def main() -> None:
         show_check(r)
         if n["top"]:
             emit("text", f"    {'✓' if n['right'] else '✗'} the symptom-only reply would have been {n['top']}")
+        for x in r["replies"]:
+            if x["reply"]:
+                emit("text", f"\n  the assistant, {ARMS[x['arm']]['label']}{': ' + MARKS[x['verdict']] if x['verdict'] else ''}\n    " + clip(x["reply"], 600))
 
 
 if __name__ == "__main__":

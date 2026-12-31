@@ -6,16 +6,17 @@
 
   const STEPS = [
     { n: 1, title: "Connect", sub: "API key, team, workspace", view: "connect" },
-    { n: 2, title: "Set up", sub: "two projects, one actor per customer", view: "setup" },
+    { n: 2, title: "Set up", sub: "projects, customers, boundaries", view: "setup" },
     { n: 3, title: "Known issues", sub: "conditions, workaround, breaks", view: "issues" },
     { n: 4, title: "Customer memory", sub: "September's tickets", view: "customers" },
-    { n: 5, title: "By symptom only", sub: "same symptom, same reply", view: "symptom" },
+    { n: 5, title: "By symptom only", sub: "12 wordings, one lookup", view: "symptom" },
     { n: 6, title: "With customer memory", sub: "every condition, cited", view: "checked" },
-    { n: 7, title: "Into memory", sub: "said, held back, found again", view: "remembered" },
+    { n: 7, title: "The assistant's reply", sub: "four ways to give it memory", view: "assistant" },
+    { n: 8, title: "Into memory", sub: "said, held back, found again", view: "remembered" },
   ];
   const S = {
     data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, step: 0,
-    stepStatus: {}, setup: null, issues: null, turns: [], customers: null, symptom: null, checked: null, remembered: null,
+    stepStatus: {}, setup: null, issues: null, turns: [], customers: null, symptom: null, checked: null, assistant: null, replies: [], noRouter: "", remembered: null,
     ask: { customer: "copperleaf", q: "", html: "" }, termCount: 0, lastEvent: 0, caughtUp: false,
   };
   const story = () => S.data?.story;
@@ -34,7 +35,7 @@
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, setup, issues, customers, symptom, checked, remembered, ask }[S.view];
+    const r = { connect, setup, issues, customers, symptom, checked, assistant, remembered, ask }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
 
@@ -46,7 +47,7 @@
           <dt>Workspace</dt><dd>${esc(st.workspace?.name)} <span class="mono muted">${esc(st.workspace?.id)}</span></dd>
           <dt>Support memory</dt><dd>${st.ready ? "from an earlier run — Run again reads it back, Reset &amp; run starts over" : '<span class="muted">not created yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${st.status === "running" ? "disabled" : ""}>${st.ready ? "Run again" : "Run the demo"}</button>
-          <span class="muted small">about 2–3 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "")}-</code></span></div></div>` : `
+          <span class="muted small">about 4 to 6 minutes, 96 calls to gpt-4o-mini · everything it creates is prefixed <code>${esc(S.data?.prefix || "")}-</code></span></div></div>` : `
       <form class="card" id="connect-form">
         <label for="api-key">MemoryLake API key</label>
         <div class="field"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" required><button type="button" class="eye" data-act="eye">show</button></div>
@@ -57,13 +58,13 @@
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
     return `<h1>Same symptom, two customers, two different right answers.</h1>
       <p class="lead">Tallyfold's four-person support team keeps two kinds of memory: the team's <b>known issues</b> (each with the conditions it applies under and what its workaround breaks)
-      and <b>one memory per customer</b>, learned from past tickets. Today two customers report blank totals on their PDF invoices. By symptom alone both get the same reply —
-      and for one of them it is wrong, and harmful. This page drives the <code>memorylake</code> CLI for real. All companies and people are fictional.</p>
+      and <b>one memory per customer</b>, learned from past tickets. Today two customers report blank totals on their PDF invoices, and two known issues have that symptom.
+      Without the customer's memory the assistant passes on both workarounds, and sometimes tells the multi-currency customer to make the change that drops their VAT lines. This page drives the <code>memorylake</code> CLI for real. All companies and people are fictional.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
-          <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one. A free personal account is enough.</li>
+          <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one. The 96 assistant replies are MemoryRouter calls, billed to your balance; without a balance they are skipped and the rest still runs.</li>
           <li><b>The CLI is already here</b> — this server found it on PATH.</li>
-          <li><b>Paste the key and connect,</b> then run. <b>Clean up</b> deletes both projects, the ticket conversations, both customers and both agents.</li></ol>
+          <li><b>Paste the key and connect,</b> then run. <b>Clean up</b> deletes the boundaries, both projects, the ticket conversations, both customers and both agents.</li></ol>
           <p class="muted small" style="margin-bottom:0">Use case page: <a href="https://www.memorylake.ai/en/usecase/ai-memory-for-small-saas-support-teams" target="_blank" rel="noopener">memorylake.ai › AI memory for small SaaS support teams</a>
           · Source: <a href="https://github.com/memorylake-ai/memorylake-usecases" target="_blank" rel="noopener">memorylake-usecases</a></p></div></div>`;
   }
@@ -71,9 +72,10 @@
   const initials = (n) => String(n || "").split(" ").map((w) => w[0]).slice(0, 2).join("");
   function setup() {
     const su = S.setup; if (!su) return empty("Two projects, one actor per customer");
-    return `<h1>Two projects, one actor per customer</h1>
+    return `<h1>Two projects, one actor per customer, three boundaries</h1>
       <p class="lead">Known issues are team memory: one project every agent reads. Each customer is an actor of their own, so what they told us stays theirs.
-      Past ticket conversations go in a separate project — conversations are turned into memory on the project they live in, and the known-issues project should hold only issues.</p>
+      Past ticket conversations go in a separate project — conversations are turned into memory on the project they live in, and the known-issues project should hold only issues.
+      A boundary is what one MemoryRouter call may read: the known issues alone, or the known issues plus one customer.</p>
       <div class="grid">
         <div class="card"><h2 style="margin-top:0">${esc(su.projects.ki)}</h2><div class="muted small">team-wide: every known issue, pinned</div><div class="mono small faint">${esc(su.ids.ki)}</div></div>
         <div class="card"><h2 style="margin-top:0">${esc(su.projects.tickets)}</h2><div class="muted small">past ticket conversations</div><div class="mono small faint">${esc(su.ids.tickets)}</div></div>
@@ -105,7 +107,7 @@
         const c = cust(k), p = S.customers?.profiles.find((x) => x.key === k);
         const turns = S.turns.filter((t) => t.customer === k);
         return `<div class="card"><h2 style="margin-top:0">${esc(c.name)} <span class="muted small">${esc(c.ticket?.id)}, ${esc(c.ticket?.date)}</span></h2>
-          ${turns.length ? `<div class="bubbles">${turns.map((t) => `<div class="bubble ${t.who === "customer" ? "user" : "bot"}">${esc(t.line)}</div>`).join("")}</div>` : '<p class="muted small">filed by an earlier run</p>'}
+          ${turns.length ? `<div class="bubbles">${turns.map((t) => `<div class="bubble stored ${t.who === "customer" ? "user" : "bot"}">${esc(t.line)}</div>`).join("")}</div>` : '<p class="muted small">filed by an earlier run</p>'}
           ${p ? `<h2>Pinned on ${esc(c.short)}'s actor</h2><table class="iso">${ENV.filter((a) => p.env[a]).map((a) => `<tr><td class="small mono">${a}</td><td><b>${esc(p.env[a].value)}</b></td><td class="small muted">${esc(p.env[a].ticket)}, ${esc(p.env[a].date)}</td></tr>`).join("")}</table>
             <h2>Also remembered (extracted): ${p.extracted.length}</h2>${p.extracted.map((e) => `<div class="memfact"><span class="mk">·</span><span class="body">${esc(e.text)}</span></div>`).join("")}`
             : '<p><span class="pill busy"><span class="spinner"></span> turning the ticket into memory…</span></p>'}</div>`;
@@ -119,11 +121,15 @@
       <p class="lead">${esc(story().today)}. Leo Park started this week. The way a tool that sees one ticket at a time would answer: the ticket text against the known issues
       (<code>search --projects &lt;known issues&gt; --top-k 3</code>), nothing else.</p>
       <div class="grid">${x.rows.map((r) => `<div class="card"><h2 style="margin-top:0">${esc(r.ticket)} · ${esc(r.name)}</h2>
-        <div class="bubble user">${esc(r.text)}</div>
+        <div class="bubble user stored">${esc(r.text)}</div>
         ${r.hits.map((h, i) => `<div class="memfact ${i === 0 ? "new" : ""}"><span class="mk">${i + 1}</span><span class="body"><b>${esc(h.ki || "—")}</b> ${esc(h.text)}</span></div>`).join("")}
         <p class="tally"><span class="pill">reply: ${esc(r.top || "none")}</span> <span class="small">${esc(r.reply || "")}</span></p></div>`).join("")}</div>
-      <p class="tally"><span class="pill ${x.same ? "warn" : ""}">${x.same ? `both tickets get the same reply: ${esc(x.rows[0].top)}` : "the two tickets get different top hits"}</span>
-        <span class="muted small">the lookup knows the symptom, not the customer</span></p>`;
+      <p class="tally"><span class="pill ${x.same ? "warn" : ""}">${x.same ? `today both tickets get the same reply: ${esc(x.rows[0].top)}` : "the two tickets get different top hits"}</span>
+        <span class="muted small">the lookup knows the words of the ticket, not the customer</span></p>
+      <div class="card" style="margin-top:12px"><h2 style="margin-top:0">First hit for ${x.wordings.length} ways to say it</h2>
+        <table class="iso"><tr><th>#</th><th>the customer writes</th><th>first hit</th></tr>
+        ${x.wordings.map((w, i) => `<tr><td>${i + 1}</td><td>${esc(w.text)}</td><td><span class="pill ${w.top === "KI-101" ? "warn" : "accent"}">${esc(w.top || "—")}</span></td></tr>`).join("")}</table>
+        <p class="tally">${Object.entries(x.counts).map(([k, n]) => `<b>${esc(k)}</b> first ${n} times`).join(" · ")}. <span class="muted small">Whichever it is, it fits one of these two customers and not the other.</span></p></div>`;
   }
 
   function evalCard(ev) {
@@ -149,7 +155,30 @@
       A workaround that another known issue forbids on this kind of account is held back.</p>
       <div class="grid">${x.rows.map((r) => checkCard(r, true)).join("")}</div>
       <div class="card"><table class="iso"><tr><th>ticket</th><th>customer</th><th>symptom only</th><th>with customer memory</th></tr>
-        ${x.rows.map((r) => `<tr><td>${esc(cust(r.customer).today?.id)}</td><td>${esc(r.name)}</td><td>${esc(r.naive.top || "—")} ${r.naive.right ? "✓" : '<span class="pill err">✗</span>'}</td><td><b>${esc(r.pick || "escalate")}</b> ✓</td></tr>`).join("")}</table></div>`;
+        ${x.rows.map((r) => `<tr><td>${esc(cust(r.customer).today?.id)}</td><td>${esc(r.name)}</td><td>${esc(r.naive.top || "—")} ${r.naive.right ? "✓" : '<span class="pill err">✗</span>'}</td><td><b>${esc(r.pick || "escalate")}</b></td></tr>`).join("")}</table>
+        <p class="tally">All ${S.symptom?.wordings.length || ""} wordings, each sent by either customer: the first hit fits the sender <b>${x.first_right} of ${x.pairs}</b> times.</p></div>`;
+  }
+
+  const ARMS = [["issues", "known issues only", "boundary = the known issues"], ["scoped", "+ the customer in the boundary", "boundary = the known issues + this customer's actor"],
+    ["first", "+ the customer read in full", "boundary = the known issues; the customer's facts in the system prompt"], ["checked", "checked by the app first", "no boundary; the system prompt holds step 6's outcome"]];
+  const VERDICT = { right: ["✓", "ok", "only this customer's fix"], mixed: ["≈", "warn", "both fixes, or left to the customer"], harm: ["⚠", "err", "told to make the forbidden change"], wrong: ["✗", "err", "this customer's fix is missing"] };
+  const vpill = (v) => v ? `<span class="pill ${VERDICT[v][1]}" title="${VERDICT[v][2]}">${VERDICT[v][0]}</span>` : '<span class="muted">∅</span>';
+  function assistant() {
+    if (S.noRouter) return `<h1>The assistant's reply</h1><div class="empty">MemoryRouter refused the call for lack of balance on this account, so the assistant's replies were skipped. The rest of the demo ran.<br><span class="mono small">${esc(S.noRouter)}</span></div>`;
+    if (!S.replies.length) return S.stepStatus[7] === "running" ? `<h1>The assistant's reply</h1><p><span class="pill busy"><span class="spinner"></span> writing the first replies…</span></p>` : empty("The assistant's reply");
+    const cs = story().customers, at = {}; S.replies.forEach((r) => { at[`${r.index}|${r.customer}|${r.arm}`] = r; });
+    const texts = S.symptom?.wordings.map((w) => w.text) || [], n = Math.max(...S.replies.map((r) => r.index)) + 1, t = S.assistant?.totals;
+    const bad = S.replies.find((r) => r.verdict === "harm"), good = bad && at[`${bad.index}|${bad.customer}|checked`];
+    return `<h1>The assistant writes the reply, four ways</h1>
+      <p class="lead">gpt-4o-mini through <code>router chat</code>, temperature 0. It always knows who wrote in; what changes is what it may read.</p>
+      <div class="card"><table class="iso"><tr><th>the assistant gets</th><th>✓ only the right fix</th><th>≈ mixed</th><th>⚠ forbidden fix</th><th>✗ right fix missing</th></tr>
+        ${ARMS.map(([a, label, how]) => { const c = t?.[a]?.all; return `<tr><td><b>${label}</b><div class="small muted">${how}</div></td>${c ? `<td><b>${c.right}/${c.total}</b></td><td>${c.mixed}</td><td>${c.harm ? `<span class="pill err">${c.harm}</span>` : 0}</td><td>${c.wrong}</td>` : `<td colspan="4" class="muted small">${S.replies.filter((r) => r.arm === a).length} of ${texts.length * cs.length} replies in</td>`}</tr>`; }).join("")}</table></div>
+      ${bad ? `<div class="grid" style="margin-top:12px"><div class="card"><h2 style="margin-top:0">⚠ To ${esc(cust(bad.customer).name)}, ${esc(ARMS.find((x) => x[0] === bad.arm)[1])}</h2><div class="bubble user stored">${esc(bad.wording)}</div><p class="small" style="white-space:pre-wrap">${esc(bad.reply)}</p>
+          <p class="leakwhy">KI-109: never switch a multi-currency account to the Legacy renderer, it drops the VAT lines.</p></div>
+        ${good ? `<div class="card mine"><h2 style="margin-top:0">${VERDICT[good.verdict][0]} The same ticket, checked by the app first</h2><div class="bubble user stored">${esc(good.wording)}</div><p class="small" style="white-space:pre-wrap">${esc(good.reply)}</p></div>` : ""}</div>` : ""}
+      <div class="card" style="margin-top:12px"><table class="iso"><tr><th></th><th></th>${cs.map((c) => `<th colspan="4">${esc(c.name)}</th>`).join("")}</tr>
+        <tr><th>#</th><th>the customer writes</th>${cs.map(() => ARMS.map(([a]) => `<th>${a}</th>`).join("")).join("")}</tr>
+        ${texts.slice(0, n).map((x, i) => `<tr><td>${i + 1}</td><td class="small">${esc(x)}</td>${cs.map((c) => ARMS.map(([a]) => { const r = at[`${i}|${c.key}|${a}`]; return `<td>${r ? vpill(r.verdict) : ""}</td>`; }).join("")).join("")}</tr>`).join("")}</table></div>`;
   }
 
   function remembered() {
@@ -169,7 +198,7 @@
     const ready = !!S.st.ready;
     const cs = story()?.customers || [];
     return `<h1>Try a ticket</h1>
-      <p class="lead">Any ticket text, for either customer: the symptom-only answer and the memory-checked one, side by side. The symptom is taken from the closest known issue.</p>
+      <p class="lead">Any ticket text, for either customer: the symptom-only answer next to the memory-checked one, and what the assistant writes in each case. The symptom is taken from the closest known issue.</p>
       <div class="card"><div class="chips">${cs.map((c) => `<button type="button" class="chip ${S.ask.customer === c.key ? "on" : ""}" data-cust="${esc(c.key)}">${esc(c.name)}</button>`).join("")}</div>
         <form class="ask-form" id="ask-form"><input id="ask-q" placeholder="e.g. The VAT lines are missing from my PDF invoices" value="${esc(S.ask.q)}" ${ready ? "" : "disabled"}><button class="btn primary" ${ready ? "" : "disabled"}>Check</button></form>
         <div class="chips">${["The VAT lines are missing from my PDF invoices", "Our PDF invoices show blank totals", "QuickBooks has two copies of some customers"].map((q) => `<button type="button" class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>
@@ -201,7 +230,8 @@
     const n = r.naive;
     S.ask.html = `<div class="grid">
       <div><h2>By symptom only · top 3</h2>${n.hits.map((h, i) => `<div class="memfact ${i === 0 ? "new" : ""}"><span class="mk">${i + 1}</span><span class="body"><b>${esc(h.ki || "—")}</b> ${esc(h.text)}</span></div>`).join("") || '<p class="muted">nothing</p>'}</div>
-      <div><h2>With ${esc(r.name)}'s memory</h2>${r.symptom ? checkCard(r, false) : '<p class="muted">No known issue is close to this text: escalate it as a new issue.</p>'}</div></div>`;
+      <div><h2>With ${esc(r.name)}'s memory</h2>${r.symptom ? checkCard(r, false) : '<p class="muted">No known issue is close to this text: escalate it as a new issue.</p>'}</div>
+      ${(r.replies || []).filter((x) => x.reply).map((x) => `<div class="card reply"><h2 style="margin-top:0">The assistant, ${esc(ARMS.find((a) => a[0] === x.arm)[1])} ${x.verdict ? vpill(x.verdict) : ""}</h2><p class="small" style="white-space:pre-wrap">${esc(x.reply)}</p></div>`).join("")}</div>`;
     if (document.body.contains(box)) box.innerHTML = S.ask.html; else if (S.view === "ask") renderStage();
   }
   async function api(path, body) {
@@ -217,7 +247,7 @@
     const busy = st.status === "running";
     ["#btn-run", "#btn-reset", "#btn-cleanup"].forEach((id) => ($(id).disabled = !st.connected || busy));
   }
-  function resetView() { S.setup = null; S.issues = null; S.turns = []; S.customers = null; S.symptom = null; S.checked = null; S.remembered = null; S.ask.html = ""; }
+  function resetView() { S.setup = null; S.issues = null; S.turns = []; S.customers = null; S.symptom = null; S.checked = null; S.assistant = null; S.replies = []; S.noRouter = ""; S.remembered = null; S.ask.html = ""; }
   async function runDemo(reset) {
     banner(""); resetView(); S.stepStatus = { 1: "done" };
     S.follow = true; const r = await api("/api/run", { reset }); if (r) { S.st = r; setConn(); }
@@ -263,6 +293,9 @@
     else if (k === "customers") S.customers = d;
     else if (k === "symptom_only") S.symptom = d;
     else if (k === "checked") S.checked = d;
+    else if (k === "reply") S.replies.push(d);
+    else if (k === "assistant") S.assistant = d;
+    else if (k === "router_unavailable") S.noRouter = d.reason || "no balance";
     else if (k === "remembered") S.remembered = d;
     else if (k === "done") {
       finishRunning("done"); term("dim", `── ${d.job} finished`); S.st.status = "done"; setConn();
@@ -270,12 +303,13 @@
       else if (S.caughtUp) banner("Done. Try a ticket of your own — “Try a ticket” in the sidebar.", true);
       if (S.caughtUp) refreshState();
     } else if (k === "error") { finishRunning("error"); term("error", ev.text); if (S.caughtUp) banner(ev.text); S.st.status = "error"; setConn(); refreshState(); }
-    if (S.caughtUp && !["cmd", "note", "progress", "json", "text", "turn"].includes(k)) { renderSteps(); renderStage(); }
+    if (S.caughtUp && !["cmd", "note", "progress", "json", "text", "turn", "reply"].includes(k)) { renderSteps(); renderStage(); }
+    else if (S.caughtUp && k === "reply" && S.view === "assistant" && S.replies.length % 8 === 0) renderStage();
     else if (S.caughtUp && k === "turn" && S.view === "customers") renderStage();
   }
   async function refreshState() { try { S.st = await (await fetch("/api/state")).json(); setConn(); } catch { /* ignore */ } }
   const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "setup", "known_issues", "turn", "customers",
-    "symptom_only", "checked", "remembered", "cleaned", "done", "error"];
+    "symptom_only", "checked", "reply", "assistant", "router_unavailable", "remembered", "cleaned", "done", "error"];
   function subscribe() {
     const es = new EventSource(`/api/stream?since=${S.lastEvent}`);
     // "error" is also EventSource's own connection-error event, which has no data: skip those.

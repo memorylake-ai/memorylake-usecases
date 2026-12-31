@@ -249,3 +249,5 @@ pre.instr { white-space: pre-wrap; font: 13px/1.5 var(--mono); background: var(-
 .hits { margin: 6px 0 4px; }
 .hitrow { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 3px 0; border-bottom: 1px solid var(--line); color: var(--muted); }
 .hitrow .pill { font-size: 11px; padding: 1px 6px; }
+.grid { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.grid > .card + .card { margin-top: 0; }

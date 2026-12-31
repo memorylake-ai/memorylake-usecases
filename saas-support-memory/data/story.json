@@ -70,5 +70,18 @@
      "today": {"id": "T-4631", "symptom": "pdf-totals-blank",
                "text": "Our PDF invoices show blank totals. The line items print fine but the Total box is empty. Can you help?"}}
   ],
+  "wordings": [
+    "Totals missing on PDF invoices??",
+    "I exported an invoice to PDF and the total is blank. How do I fix it?",
+    "Customers are calling because the invoices we emailed have no total on them.",
+    "The Total field is empty when I download the invoice.",
+    "PDF export: subtotal, tax and total come out empty. Everything else looks right.",
+    "Invoice PDFs stopped showing the amount due. What should we change?",
+    "After the last update the PDF invoice export shows blank totals.",
+    "Why is the total blank when I print an invoice from my browser?",
+    "The invoice looks fine on screen but the PDF has no totals.",
+    "Blank totals on every invoice today. We have to send 40 of them before noon, please advise."
+  ],
+  "assistant": "You are the support assistant for Tallyfold, an invoicing app. A ticket has come in from {customer}. Write the reply that will be sent to the customer: tell them what to do, in at most four short sentences.",
   "come_back_question": "What did we tell this customer about blank PDF totals, and what did we decide not to suggest?"
 }
