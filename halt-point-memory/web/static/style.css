@@ -262,31 +262,8 @@ table.lint td:nth-child(1), table.lint td:nth-child(2) { white-space: nowrap; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .pair .msg { max-width: none; }
 .bad-ink { color: var(--err); }
-.warn-ink { color: var(--warn); }
 .small { font-size: 12.5px; }
 @media (max-width: 700px) { .pair { grid-template-columns: 1fr; } .msg, .lookup { max-width: 100%; } }
-/* training-qa-memory */
-table.lint.plain td:nth-child(1), table.lint.plain td:nth-child(2) { white-space: normal; }
-.lab { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
-.lab.lab-ok { border-color: var(--ok); color: var(--ok); }
-.lab.lab-bad { border-color: var(--err); color: var(--err); }
-.chip.on { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent); }
-.tok { font-size: 11px; color: var(--muted, #8a8f98); margin: 0 6px 0 2px; font-variant-numeric: tabular-nums; }
-.memfact.wrong { border-color: #e5484d55; }
-/* vague-ticket-memory */
-.mark.empty { color: var(--err); background: transparent; border: 1px dashed var(--err); }
-.msg.cust { align-self: flex-start; max-width: 100%; background: var(--accent-soft); color: var(--accent-ink); margin-bottom: 8px; }
-.grid2 .card .msg.bot { max-width: 100%; }
-.tok.bad-ink { color: var(--err); font-weight: 600; }
-#t-msg { width: 100%; }
-/* migrated-history-memory */
-.mark.warn { color: var(--warn); background: var(--warn-soft); }
-.stamp { background: var(--accent-soft); color: var(--accent-ink); border-radius: 4px; padding: 0 3px; }
-.copyrow { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; font-size: 13.5px; padding: 4px 0; border-top: 1px dashed var(--line); }
-.copyrow:first-of-type { border-top: 0; }
-.copyrow .k { color: var(--muted); font-size: 12px; padding-top: 2px; }
-.ans { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ans .off { color: var(--err); font-size: 12px; margin-left: 2px; }
-.cell-ans { display: flex; flex-wrap: wrap; gap: 4px 10px; }
-.mail { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.45 var(--mono); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 4px 0 0; }
-.recap { border-left: 3px solid var(--ok); padding-left: 8px; }
+.factline { display: block; padding: 6px 10px; border-left: 3px solid var(--line, #d9dde3); margin: 4px 0; font-size: 13px; line-height: 1.45; }
+.ask-form select { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; }
+table.lint td .mark { white-space: nowrap; }

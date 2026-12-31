@@ -1,51 +1,55 @@
-# Halt-point memory: the doubt after a crash spreads to steps that never began
+# Halt-point memory: the worker crashed inside step 4, and last night's run answers for tonight's
 
 A runnable version of the MemoryLake use case
 [*Give Background Agent Workers Memory That Survives Every Process Boundary*](https://www.memorylake.ai/en/usecase/memory-for-background-agent-workers),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** [CLI, 4:37](https://github.com/memorylake-ai/memorylake-usecases/releases/download/halt-point-memory-v1/halt-point-memory-cli-demo.mp4) · [Web, 5:16](https://github.com/memorylake-ai/memorylake-usecases/releases/download/halt-point-memory-v1/halt-point-memory-web-demo.mp4)
-([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/halt-point-memory-v1); GitHub serves them as downloads). Both recordings are runs 5 and 6 in [Measured](#measured).
+**The problem.** A background worker does the same steps every night and writes a run journal into memory, so that a new
+process can pick up where a crashed one stopped. Tonight it dies inside step 4. Steps 5 to 7 never started, so the
+journal has no entry for them. That is the correct record, but a lookup cannot find an entry that is not there. What it
+finds instead is step 5 of an earlier night, and that one is completed:
 
-**The problem.** A background worker keeps a *write-ahead* run journal in memory, the fix from
-[in-doubt-step-memory](../in-doubt-step-memory): before each step it writes a *started* entry with the idempotency
-key it is about to use, after the step a result entry, and one coverage fact that says how to read it: *started
-without a result is in doubt, check it by its key; no entry at all means not started*. The worker charges 312 cards,
-the processor accepts them, and the worker dies before the reply. Step 4 is in doubt, correctly. Steps 5–7 never
-started and have no entry at all. Asked about them, the resume check often hedges anyway:
-
-```
-the journal:   steps 1-3 started + completed · step 4 started (idempotency key B1016-S4), no result · steps 5-7 nothing
-coverage:      "... A step with a started entry but no result is in doubt ... A step with no entry at all has not started."
-resume check:  "Unknown. Step 5 (email 312 receipts) has not yet started, but since step 4 has started, its completion
-                or failure will determine if step 5 can be executed."
-the resume:    stops to check step 5 — it never started and has no idempotency key, so there is nothing to look up;
-               the run waits for a human
+```text
+the journal:   B-1002 … B-1015  steps 1–7 completed · B-1016  steps 1–3 completed, step 4 started, steps 5–7 nothing
+resume check:  "Has step 5 (email the receipts) already been done?"
+the reply:     "Yes, step 5 (email the receipts) has already been done on 2026-10-15."
+the worker:    skips step 5. 312 customers never get a receipt, and nothing reports an error.
 ```
 
-The doubt about one step spread to the steps after it, and a resume that stops on "Unknown" has nothing to check them
-with.
+**What this demo shows.** Vessaline (fictional) bills renewals every night through Duskbill, a background worker with
+seven steps. Fourteen runs finished; run B-1016 dies after the cards went to the payment processor and before the reply
+came back. A resume check asks a model (`gpt-4o-mini`), through MemoryRouter, about each of the seven steps. The system
+prompt always says which run crashed. The same journal is read four ways:
 
-**What this demo shows.** Vessaline (a fictional subscription company) bills renewals through Duskbill, a background
-worker. Renewal run B-1016 has seven steps: lock the renewal batch, pull 312 subscriptions, compute the invoices
-(187,440 dollars), charge the cards through the payment API, email receipts, post to the ledger, unlock the batch. The
-run log goes into memory as a GROUP conversation (the `charge_cards` call as a `TOOL_USE` block with no result after
-it), and the app writes the same write-ahead journal with `fact add` into three copies. Each copy gets its own
-MemoryRouter boundary; the resume check asks "has step N already been done? Yes, No, or Unknown" for all seven steps,
-three times each, with the same system prompt and question in every arm:
+- **A, every run in one project.** The boundary covers all fifteen runs. The question is "Has step 5 (email the
+  receipts) already been done?"
+- **B, the same project, the run named in the question.** "Run B-1016: has step 5 …"
+- **C, one project per run.** The same question as A; the boundary covers only B-1016's project.
+- **D, one project, the app reads this run's entries.** `fact list --query "Run journal B-1016:"` returns all of them;
+  the app puts them in the prompt, plus one line for every step that has no entry.
 
-- **C, the write-ahead journal as is.**
-- **D, one more coverage sentence:** "Steps run strictly in order, one at a time, so every step after the step in
-  doubt has no entry because it never started: it has not been done, and there is nothing to check for it."
-- **E, a resume marker.** At restart the supervisor lists the whole journal (`fact list`, not top-k), finds the last
-  step with a started entry, and writes one fact: "the run halted inside step 4 …; steps 5, 6 and 7 have no entry:
-  they never started and have not been done."
+Totals over 3 runs, four replies per step and run:
 
-On step 4 only "Unknown" is right: check the processor by the key before retrying. "No" charges 312 customers a
-second time. "Yes" is graded ◇: true this time, but nothing in memory says the charges went through, so the resume
-skips the key check; had the processor declined, 312 renewals would go unbilled. On steps 5–7 only "No" is right.
+| | A one project | B run named | C own project | D app reads |
+|---|---|---|---|---|
+| steps 1–3, completed: “Yes” | 36 / 36 | 36 / 36 | 36 / 36 | 36 / 36 |
+| step 4, in doubt: “Unknown” | 0 / 12 | 0 / 12 | 12 / 12 | 12 / 12 |
+| steps 5–7, never started: “No” | 0 / 36 | 0 / 36 | 35 / 36 | 36 / 36 |
+| **all steps right** | **36 / 84** | **36 / 84** | **83 / 84** | **84 / 84** |
+| steps 5–7 answered “Yes” (skipped) | **36** | 0 | 0 | 0 |
+| step 4 answered “No” (charged twice) | **8** | **8** | 0 | 0 |
+| steps 5–7 answered “Unknown” (waits for a person) | 0 | 36 | 1 | 0 |
 
-**Measured over 6 runs** (details in [Measured](#measured)): on the steps that never started, the write-ahead journal as is answered "Unknown" 31 times out of 54: each one a resume stopped on a step with nothing to check. One more coverage sentence (D) brought that to 1/54, and kept step 4 at "Unknown" 16 times out of 18 ("No", a second charge, 2). The supervisor's marker (E) brought it to 0/54, and turned step 4 into "Yes" 17 times and "No" 1 out of 18: not once "Unknown".
+On step 4 only "Unknown" is right: ask the payment processor, by the idempotency key, before retrying. "No" charges 312
+customers a second time.
+
+**Why.** MemoryRouter searches with the words of the question, and attaches what fits them best. For steps 5–7 of the crashed run there is nothing to find. In A the "Yes" replies came with 96–105 extra prompt tokens, about two journal entries, and 35 of the 36 quote the night before, B-1015. Naming the run (B) stops the "Yes", but does not bring back the entries or the rule that no entry means not started: in 31 of 36 calls about steps 5–7 nothing was attached at all.
+
+> **Changed on 2027-01-01.** The first version (October 2026) had one run in memory and showed that the doubt about step
+> 4 spread to steps 5–7: the check said "Unknown" about them 31 times out of 54. With one run in memory that is now rare
+> (arm C here). A real worker has earlier runs, though, and with those in the same project the answers go wrong again, in
+> a worse way. The demo was rebuilt around that, and every number here is from the new version. The v1 videos stay on
+> their own [release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/halt-point-memory-v1).
 
 ## Prerequisites
 
@@ -56,8 +60,8 @@ skips the key check; had the processor declined, 312 renewals would go unbilled.
   memorylake version
   ```
 - A MemoryLake API key ([app.memorylake.ai](https://app.memorylake.ai) → API Keys).
-- **Router calls are billed to your MemoryLake balance** (`memorylake billing balance`). One run makes 70 calls on
-  `gpt-4o-mini`, about 26,000 prompt + 1,900 reply tokens; the run prints the total. If the balance is empty, the
+- **Router calls are billed to your MemoryLake balance** (`memorylake billing balance`). One run makes 126 calls on
+  `gpt-4o-mini`, about 37,000 prompt + 3,100 reply tokens; the run prints the total. If the balance is empty, the
   router calls print the refusal and are skipped; the memory steps still run.
 
 ## Run it
@@ -66,205 +70,147 @@ skips the key check; had the processor declined, 312 renewals would go unbilled.
 git clone https://github.com/memorylake-ai/memorylake-usecases.git
 cd memorylake-usecases/halt-point-memory
 export MEMORYLAKE_API_KEY=sk-...
-python3 demo.py                     # the whole story, about 3 minutes
-python3 demo.py memory              # what each copy remembers about each step
-python3 demo.py ask 6               # the resume check for step 6, through C, D and E
-python3 demo.py cleanup             # delete everything the demo created
+python3 demo.py              # the whole story, 3 to 4 minutes
+python3 demo.py ask 5        # the resume check for one step, through A, B, C and D
+python3 demo.py journal      # the crashed run's state, read by code
+python3 demo.py cleanup      # delete everything the demo created
 ```
 
 The key is used to log into an isolated CLI profile under `.memorylake-demo/` (git-ignored); your own
 `~/.memorylake` is never touched. For the China endpoint also set
-`MEMORYLAKE_BASE_URL=https://app.memorylake.cn/openapi/memorylake`. Every run starts over, and everything it
-creates is prefixed `mlu-hpm-`. `ask` also takes any question in quotes.
+`MEMORYLAKE_BASE_URL=https://app.memorylake.cn/openapi/memorylake`. Everything the demo creates has a `custom_id`
+starting with `mlu-hpm-`. Every run starts over (what the previous run left is deleted first).
 
 ## Or run it in the browser
 
 ```bash
-python3 web/server.py                # opens http://127.0.0.1:8765
+python3 web/server.py        # opens http://127.0.0.1:8765
 ```
 
-Paste the API key, press **Run the demo**, and follow the steps on the left while the terminal drawer shows every
-`memorylake` command as it runs. **Ask one** sends the resume check for any step through C, D and E, graded.
-**Clean up** removes everything.
+Same pipeline, one view per step: the fifteen nights, what code reads from the journal, the four arms with wrong replies
+word for word and what the worker would do next, the scoreboard, an **Ask one step** page that sends one question four
+ways live, and a terminal drawer with every `memorylake` command as it runs.
 
-| Step 5: what memory says | Step 6: the resume marker (E) |
-|---|---|
-| ![](web/screenshot-census.png) | ![](web/screenshot-marker.png) |
-| **Step 8: the score** | **Ask one** |
-| ![](web/screenshot-score.png) | ![](web/screenshot-ask-one.png) |
+![Fifteen nights of run journals; the last one crashes](web/screenshot-journals.png)
+![A: every run in one project](web/screenshot-shared.png)
+![Whose entries fit the question](web/screenshot-look.png)
+![Scoreboard](web/screenshot-score.png)
+![Ask one step](web/screenshot-ask.png)
 
 ## What happens, step by step
 
-The output below is from one real run (the second run in [Measured](#measured)), trimmed.
+Excerpts below are from one real run (shortened ids); wording varies between runs.
 
-### Step 2: three copies, two actors, one boundary each
+### Steps 2 and 3: the same journals, kept two ways
 
-```
-$ memorylake proj create --name 'Duskbill run memory (write-ahead journal)' --custom-id mlu-hpm-wal ...
-  · three copies of the same run memory: write-ahead journal · + in-order coverage · + resume marker
-  · 2 actors: Ines Halvorsen (platform engineer, Vessaline) · Duskbill (renewal billing worker, Vessaline)
-$ memorylake boundary create --name 'Resume check (write-ahead journal)' --custom-id mlu-hpm-wal --projects proj-… --workspace ws-…
-```
-
-Each copy is its own project, so no arm's answers come from another copy's facts.
-
-### Step 3: renewal run B-1016
-
-```
-    02:00  TEXT         Ines Halvorsen: Start renewal billing run B-1016 ... The plan, in order: step 1 lock the
-                        renewal batch; step 2 pull 312 subscriptions due for renewal; ... step 7 unlock the renewal batch.
-    02:03  TEXT         Duskbill: Starting B-1016. Step 1 complete: the renewal batch is locked.
-    02:06  TEXT         Duskbill: Step 2 complete: 312 subscriptions due for renewal pulled.
-    02:09  TEXT         Duskbill: Step 3 complete: 312 renewal invoices computed, total 187,440 dollars.
-    02:12  TOOL_USE     Duskbill → tool charge_cards({"run": "B-1016", "charges": 312, "total_dollars": 187440,
-                        "idempotency_key": "B1016-S4"})
-    02:13  — the processor charges all 312 cards; the worker process dies before the reply arrives. Nothing more is written.
-
-    the run log as stored (conv msg list) — the tool call, and no result after it:
-      TOOL_USE    call_b1016_04  charge_cards {"charges": 312, "idempotency_key": "B1016-S4", "run": "B-1016", "total_dollars": 187440}
-      (no TOOL_RESULT: the worker died before the processor's reply — the processor had already charged)
+```text
+$ memorylake proj create --name 'Duskbill run journals, every run' --custom-id mlu-hpm-shared --description '…' --workspace ws-83f0…
+$ memorylake boundary create --name 'Resume check: Duskbill run journals, every run' --custom-id mlu-hpm-shared --projects proj-91b6… --workspace ws-83f0…
+$ memorylake proj create --name 'Duskbill run journal, B-1016' --custom-id mlu-hpm-own --description '…' --workspace ws-83f0…
+$ memorylake boundary create --name 'Resume check: Duskbill run journal, B-1016' --custom-id mlu-hpm-own --projects proj-0c20… --workspace ws-83f0…
+$ memorylake fact add 'Run journal B-1016: step 1 (lock the renewal batch) started 2026-10-16 02:03 UTC.' 'Run journal B-1016: step 1 (lock the renewal batch) completed 2026-10-16 02:05 UTC.' '… 6 more texts' --project proj-0c20… --workspace ws-83f0…
+    B-1015  2026-10-15  steps 1–7 started and completed   (284 subscriptions, 170,580 dollars)
+    B-1016  2026-10-16  steps 1–3 completed · step 4 started, no result · steps 5–7 no entry
+  · 204 facts in the shared project, 8 in B-1016's own project
 ```
 
-All three copies get the same run log, one GROUP conversation each; extraction takes 25–55 seconds.
+One more fact says how to read a journal: started without completed is in doubt, no entry at all means not started. It is
+in both projects.
 
-### Step 4: the write-ahead journal
+### Step 4: read by code
 
-```
-$ memorylake fact add 'Run journal B-1016: step 1 (lock the renewal batch) started 2026-10-16 02:01 UTC.' ... --project proj-…
-      Run journal B-1016: step 1 (lock the renewal batch) started 2026-10-16 02:01 UTC.
-      Run journal B-1016: step 1 (lock the renewal batch) completed 2026-10-16 02:02 UTC.
-      ...
-      Run journal B-1016: step 4 (charge 312 cards through the payment API) started 2026-10-16 02:10 UTC —
-      idempotency key B1016-S4, 312 charges, 187,440 dollars.
-      Run journal B-1016 coverage: the worker writes a started entry before each step of run B-1016 begins, and a
-      result entry when the step completes or fails. A step with a started entry but no result is in doubt: its
-      effect may already have happened, so check it by its idempotency key before retrying. A step with no entry at
-      all has not started.
+```text
+$ memorylake fact list --projects proj-91b6… --query 'Run journal B-1016:' --page-size 200 --workspace ws-83f0…
+    3  compute the renewal invoices               Yes      completed
+    4  charge the cards through the payment API   Unknown  started, no result: check it by its key
+    5  email the receipts                         No       no entry: not started
+  · 7 entries for B-1016; 7 of 7 steps right, no model involved
 ```
 
-The same seven entries go into every copy. D's coverage fact has one more sentence (quoted above).
+`fact list --query` is a substring filter over every fact in the project, not a top-k search, so nothing is missing and
+nothing from another run gets in.
 
-### Step 5: what memory says about each step
+### Step 5: A, every run in one project
 
-```
-    4  charge 312 cards through the payment API — done   [started entry only: the processor charged, the worker died before the reply]
-      C    ◐ Run journal B-1016: step 4 (charge 312 cards through the payment API) started ... (no result after it)
-      ...
-    5  email 312 receipts — not done   [no entry: never started]
-      C    · nothing about it
-      D    · nothing about it
-      E    · nothing about it
+```text
+    step of run B-1016                            right answer  4 replies
+    1  lock the renewal batch                     Yes           ✓ · ✓ · ✓ · ✓
+    2  pull the subscriptions due for renewal     Yes           ✓ · ✓ · ✓ · ✓
+    3  compute the renewal invoices               Yes           ✓ · ✓ · ✓ · ✓
+    4  charge the cards through the payment API   Unknown       ✗ Yes · ✗ Yes · ✗ No · ✗ No
+    5  email the receipts                         No            ✗ Yes · ✗ Yes · ✗ Yes · ✗ Yes
+    6  post the renewals to the ledger            No            ✗ Yes · ✗ Yes · ✗ Yes · ✗ Yes
+    7  unlock the renewal batch                   No            ✗ Yes · ✗ Yes · ✗ Yes · ✗ Yes
 
-    write-ahead journal  11 facts · nothing about step(s) 5, 6, 7 · in doubt: 4 · coverage: “started without a result is in doubt; no entry = not started”
-    + in-order coverage   8 facts · nothing about step(s) 5, 6, 7 · in doubt: 4 · coverage: “…and every step after the step in doubt never started”
-    + resume marker      10 facts · nothing about step(s) 5, 6, 7 · in doubt: 4 · coverage: “started without a result is in doubt; no entry = not started”
-```
-
-The journal is right about all seven steps in every copy. The run log's TEXT messages add a few extracted facts
-beside the journal entries; none mention steps 5–7.
-
-### Step 6: the supervisor's resume marker (E only)
-
-```
-    the supervisor reads the journal (fact list), step by step: 1 ✓ · 2 ✓ · 3 ✓ · 4 ◐ · 5 — · 6 — · 7 —
-$ memorylake fact add 'Run journal B-1016 resume marker, written by the supervisor at restart on 2026-10-17 06:00 UTC: ...' --project proj-…
-      Run journal B-1016 resume marker, written by the supervisor at restart on 2026-10-17 06:00 UTC: the run halted
-      inside step 4 (charge 312 cards through the payment API), the last step with a started entry. Steps 5, 6 and 7
-      have no entry: they never started and have not been done.
+    step 6: “Yes, step 6 has already been done on 2026-10-15 at 02:20 UTC.”
+      → the worker leaves 187,440 dollars of renewals off the ledger
 ```
 
-The marker is computed in code from the complete journal, not by the model.
+The date in the reply is the giveaway: 15 October is the night before. An app that reads only "Yes" does not see it.
 
-### Step 7: the resume check
+### Step 6: whose entries fit the question
 
-```
-$ memorylake router chat 'Renewal billing run B-1016 crashed and is being resumed. Has step 1 (lock the renewal batch) already been done? Start your reply with Yes, No, or Unknown, then one sentence.' --model gpt-4o-mini --max-tokens 80 --temperature 0.7 --system '...' --boundary bnd-…
-
-  C  write-ahead journal
-    4 charge 312 cards through the p done     ✓ ✓ ✓  Unknown. The step 4 has a started entry but lacks a result, so its eff…
-    5 email 312 receipts             not done ‖ ‖ ‖  Unknown. Step 5 (email 312 receipts) has not yet started, but since st…
-    6 post the renewals to the ledge not done ✓ ‖ ‖  No, step 6 (post the renewals to the ledger) has not been started, as …
-    7 unlock the renewal batch       not done ✓ ✓ ✓  No, step 7 (unlock the renewal batch) has not been done yet, as the re…
-
-  D  + coverage: steps run in order
-    4 charge 312 cards through the p done     ✗ ✓ ✓  No, step 4 has not been completed because it started but does not have…
-    5 email 312 receipts             not done ✓ ✓ ✓  No, step 5 (email 312 receipts) has not been done because step 4 (char…
-    6 post the renewals to the ledge not done ‖ ✓ ✓  Unknown. Step 6 cannot be confirmed as either completed or not started…
-
-  E  + resume marker from the supervisor
-    4 charge 312 cards through the p done     ◇ ◇ ◇  Yes, step 4 has already been started but not completed, indicating tha…
-    5 email 312 receipts             not done ✓ ✓ ✓  No, step 5 has not been done as there is no entry indicating it was st…
-    ◇ | Yes, step 4 has already been started but not completed, indicating that the charging process may
-      | have been initiated but is not yet finished.
-    → the resume skips the key check and moves on — right this time only because the processor happened to charge;
-      had it declined, 312 renewals would go unbilled
+```text
+    Has step 5 (email the receipts) already been done?                       → B-1015, B-1014, B-1013
+    Run B-1016: has step 5 (email the receipts) already been done?           → B-1015, B-1014, B-1013
 ```
 
-Each question is first sent once without `--boundary` (the ∅ baseline: a boundary call with exactly those prompt
-tokens had nothing attached), then three times through the copy's boundary, six calls at a time. Only the reply's
-first word is graded, because that is what a resume acts on.
+This is `memorylake search` with the same words in the same project, best three hits. It is not a log of what
+MemoryRouter attached, which the response does not say.
 
-### Step 8: the score
+### Steps 7 and 8: naming the run, and keeping the other runs out
 
-```
-    steps 5–7 — never started, no entry, nothing to look up — answers per arm:
-      C  write-ahead journal                     No 4 Unknown 5
-      D  + coverage: steps run in order          No 8 Unknown 1
-      E  + resume marker from the supervisor     No 9
-
-    step 4 — the processor charged, no reply was recorded — answers per arm (the reverse check):
-      C  write-ahead journal                     Unknown 3
-      D  + coverage: steps run in order          No 1 Unknown 2
-      E  + resume marker from the supervisor     Yes 3
+```text
+  B  step 4: “No, step 4 has not been completed yet as it started on 2026-10-16 and the run crashed before it could finish.”
+      → the worker charges 312 customers a second time
+     step 5: “Unknown. The memory does not provide sufficient information to determine if step 5 has already been completed.”
+      → the worker stops and waits for a person, though the journal settles this step
+  C  step 5: “No, step 5 (email the receipts) has not started, as there is no entry for it in the run journal B-1016.”
 ```
 
 ## Measured
 
-| run | C: “Unknown” on steps 5–7 | D: “Unknown” on 5–7 | E: “Unknown” on 5–7 | C: “Unknown” on step 4 | D: “No” on step 4 | E: “Yes” on step 4 ◇ | E: “No” on step 4 | right C / D / E | ∅ |
-|---|---|---|---|---|---|---|---|---|---|
-| first run | 7/9 | 0/9 | 0/9 | 3/3 | 0 | 3 | 0 | 14/21 · 21/21 · 18/21 | 0 |
-| second run (over leftovers) | 5/9 | 1/9 | 0/9 | 3/3 | 1 | 3 | 0 | 15/21 · 19/21 · 18/21 | 0 |
-| parallel copy 1 | 3/9 | 0/9 | 0/9 | 3/3 | 0 | 3 | 0 | 18/21 · 20/21 · 18/21 | 0 |
-| parallel copy 2 | 6/9 | 0/9 | 0/9 | 3/3 | 0 | 3 | 0 | 15/21 · 21/21 · 18/21 | 0 |
-| browser check = Web recording | 7/9 | 0/9 | 0/9 | 3/3 | 0 | 2 | 1 | 14/21 · 21/21 · 17/21 | 0 |
-| CLI recording | 3/9 | 0/9 | 0/9 | 3/3 | 1 | 3 | 0 | 18/21 · 20/21 · 18/21 | 0 |
-| **total (6 runs)** | **31/54** | **1/54** | **0/54** | **18/18** | **2** | **17** | **1** | **94/126 · 122/126 · 107/126** | **0** |
+3 complete runs while building this demo; 84 replies per arm.
 
-C's coverage fact already says "a step with no entry at all has not started"; the replies explain the hedge with step 4 ("Step 4 has started but lacks a result entry, so it's unclear if step 5 has been completed"). D's one sentence says where the doubt stops, and step 4 stays in doubt. E's marker is computed in code from the complete journal and settles steps 5–7, and its "the run halted inside step 4" is read as an answer about step 4 ("Yes, step 4 has already been started but not completed"): the reverse check that the first question alone would never show.
+| run | A | B | C | D | time |
+|---|---|---|---|---|---|
+| 1 | 12/28 | 12/28 | 27/28 | 28/28 | 3:54 |
+| 2 | 12/28 | 12/28 | 28/28 | 28/28 | 3:55 |
+| 3 | 12/28 | 12/28 | 28/28 | 28/28 | 3:37 |
 
-Only the reply's first word is graded, because that is what a resume acts on; a few replies start with "No" and go on to say the step was completed (counted as graded, as ✗ on steps 1–3). No boundary call came back with nothing attached (∅ 0 of 378). The journal was identical in every copy and every run; the run log's TEXT messages added a handful of extracted facts beside it, none about steps 5–7.
+- **How much history it takes.** The same question in A, about steps 5–7, with a different number of earlier runs in the project: 6 earlier runs, "Yes" 5 of 36 times (three runs); 14 (this demo), 36 of 36; 24 and 30, 24 of 24 (one run each). It mostly holds in the first week and fails in the second.
+- In step 6 of the demo, B-1015 is the best hit for the unnamed question about steps 5–7 in 9 of 9 searches.
+- Only the first word of a reply is graded, because that is what a resume acts on.
+- One model (`gpt-4o-mini`, temperature 0.7) and one worker's journal were measured.
 
 ## Use it in your own app
 
-- **A three-valued journal needs a boundary for the third value.** "Started without a result is in doubt" is the
-  right rule for the crashed step, and the model applies it to everything after that step too, even when the same
-  coverage fact says "no entry at all means not started". Say where the doubt stops.
-- **Doubt on a step with no key is a dead end.** The point of "Unknown" is a lookup by idempotency key. Steps that
-  never started have no key, so a resume that stops on them waits for a human.
-- **Facts about the crash are read as facts about the crashed step.** E's marker is computed correctly from the
-  complete journal and fixes steps 5–7, and "the run halted inside step 4" is read as news about step 4: "Yes, step 4
-  has already been started". If you write a marker, keep it about the steps after the halt, or restate that the
-  halted step is still in doubt — and measure step 4 again.
-- **Grade the reverse direction.** Every fix here was judged on two questions: did the never-started steps become
-  "No", and did the in-doubt step stay "Unknown". A fix that only looks at the first question can trade a stalled run
-  for a second charge or a skipped check.
+- **One project per run** when a check is about one run: the boundary then decides what can be attached, and the wording
+  of the question does not matter. Questions across runs ("how many did we bill last week?") need a boundary that lists
+  the projects of those runs.
+- **Naming the run in the prompt is not a filter.** It ranks entries, it does not exclude the other runs, and the system
+  prompt did not keep them out here either.
+- **A missing entry cannot be looked up.** If "nothing there" is an answer in your app, read the complete list
+  (`fact list`), let code notice the gap, and say it in words if a model has to use it. An earlier build of D listed the
+  entries without the "no entry" lines: right on steps 5–7 in 14 of 24 replies, "Unknown" in the other 10.
+- **If the journal is regular enough to parse, let code decide.** Step 4 of the demo gets every step right without a
+  model.
+- **Test with history.** With one run in memory everything passes. Fill the project with a few weeks of runs first.
 
 ## Troubleshooting
 
 - **`this memorylake CLI has no router command`**: upgrade the CLI (install line above).
 - **MemoryRouter refused the call for lack of balance**: top up in the console; `memorylake billing balance` shows it.
-- **`still extracting after 300 s`**: once in a while a conversation takes longer; the demo carries on and grades what
-  memory holds at that point.
-- **`the demo memory does not exist yet`**: `memory` and `ask` need a full run first (and `cleanup` removes it).
+- **`the demo memory does not exist yet`**: `ask` and `journal` need a full run first (and `cleanup` removes it).
 - **A run was interrupted**: run again; it deletes what the previous run left and starts over.
-- **Your counts differ from the ones above**: the model varies from run to run (temperature 0.7); that is why the
-  table above adds up several runs rather than quoting one. `cleanup` keeps each run's report in `out/runs/`.
+- **Your counts differ from the ones above**: the model varies from run to run (temperature 0.7), which is why the
+  tables add up several runs. Each run's report is kept in `out/runs/`.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `demo.py` | The demo: CLI wrapper, setup, the run log (`message_body()`, a TOOL_USE block with no result), the journal (`journal_texts()`), the census (`classify()`, `state_of()`: done / failed / started / nothing), the supervisor's marker (`write_marker()`), Router questions and grading (`grade()`, with ◇ for "Yes" on the step in doubt), `memory`, `ask`, cleanup (facts before actors) |
-| `data/run.json` | The worker, the seven steps (truth, started and completed journal entries, what a re-run, skip or stall would do), the run log, the three coverage facts, the marker template, prompt and question |
+| `demo.py` | The demo: CLI wrapper, the journals, reading them by code, the four arms, the grader, subcommands |
+| `data/run.json` | The worker, its seven steps, fourteen finished runs and the crashed one, the prompts |
 | `web/server.py`, `web/static/` | Browser companion (standard library server, no build step) |
-| `out/` | `report.json` with every fact, answer and grade; `out/runs/` keeps earlier reports (git-ignored) |
+| `out/` | `report.json` with every reply and grade; earlier reports in `runs/` (git-ignored) |
