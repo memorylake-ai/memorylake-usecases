@@ -192,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(STATIC / url.path[len("/static/"):])
         if url.path.startswith("/data/"):
             name = url.path[len("/data/"):]
-            pngs = {f["file"] + "-slide.png" for f in demo.load_data()["figures"]}
+            pngs = {f["file"] + x for f in demo.load_data()["figures"] for x in ("-slide.png", "-labelled-slide.png")}
             if name not in pngs:
                 return self._json({"error": "not found"}, 404)
             return self._file(demo.DATA / name)
