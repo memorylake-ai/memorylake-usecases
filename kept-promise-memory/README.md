@@ -71,9 +71,10 @@ kept only the promise for 27. The instruction in B asks for deliveries in so man
 what is owed and also calls 67 items overdue that are not (12 in A). Once the app also writes the delivery (D), the
 question about a single promise was answered right 70 times out of 70.
 
-**A list needs the whole list (D and E).** "What is due this week" is a question about every record, and MemoryRouter attaches
-the ones that fit the wording: D named 22 of 30 and added 16 that are due later. In E the app reads all 24 records,
-compares the dates itself and hands over the sorted list: 30 of 30, nothing added.
+**Dates are for code (D and E).** "What is due this week" needs every open record and a comparison of dates. In D, MemoryRouter
+picks the records and the model compares: it named 22 of 30 items and added 16 that are due later. Handing the model all 24
+records unsorted did not fix that (see Measured). In E the app compares the dates and hands over the sorted list: 30 of
+30, nothing added.
 
 ## Prerequisites
 
