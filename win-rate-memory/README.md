@@ -4,7 +4,8 @@ A runnable version of the MemoryLake use case
 [*Give Strategy Teams AI That Builds Cumulative Competitor Knowledge*](https://www.memorylake.ai/en/usecase/ai-memory-for-competitive-intelligence),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** videos are being recorded.
+**Watch it run:** [CLI, 6:22](https://github.com/memorylake-ai/memorylake-usecases/releases/download/win-rate-memory-v2/win-rate-memory-cli-demo.mp4) · [Web, 7:00](https://github.com/memorylake-ai/memorylake-usecases/releases/download/win-rate-memory-v2/win-rate-memory-web-demo.mp4)
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/win-rate-memory-v2); GitHub serves them as downloads).
 
 **The problem.** The sales team at Lumen Fieldworks keeps its competitive-intelligence pack in shared memory, so that
 a rep's assistant can answer *"what was Halvard's win rate against us in May?"* from it. The pack is six charts
@@ -32,11 +33,11 @@ May 2026."*
 - **A title inside the chart.** Drawn in the chart instead of on the slide, it is read together with the values. The
   file can then keep its export name.
 
-| over 7 runs | right | wrong | incomplete | no figure |
+| over 9 runs | right | wrong | incomplete | no figure |
 |---|---|---|---|---|
-| as exported (`ci-pack-p2.pdf`, no title in the chart) | 0/126 | 0 | 0 | 126 |
-| named files (`halvard-win-rate-2026.pdf`, no title in the chart) | 125/126 | 0 | 0 | 1 |
-| titled charts (`ci-pack-v2-p2.pdf`, title in the chart) | 126/126 | 0 | 0 | 0 |
+| as exported (`ci-pack-p2.pdf`, no title in the chart) | 0/162 | 0 | 0 | 162 |
+| named files (`halvard-win-rate-2026.pdf`, no title in the chart) | 161/162 | 0 | 0 | 1 |
+| titled charts (`ci-pack-v2-p2.pdf`, title in the chart) | 162/162 | 0 | 0 | 0 |
 
 > **Changed on 2026-12-31.** The first version of this demo (October 2026) stored charts that *had* their titles
 > inside. At the time the index split one title off into a paragraph and misread the year in another, and the README
@@ -52,7 +53,7 @@ May 2026."*
   memorylake version
   ```
 - A MemoryLake API key: sign up at [app.memorylake.ai](https://app.memorylake.ai), open **API Keys**, create one.
-- MemoryRouter calls are billed to your MemoryLake balance: 72 calls per run, about 43,000 prompt + 10,000 reply
+- MemoryRouter calls are billed to your MemoryLake balance: 72 calls per run, about 42,000 prompt + 10,000 reply
   tokens. With no balance the demo stops after step 4 and says so.
 
 ## Run it
@@ -179,26 +180,26 @@ searches only, no model call.
 
 ## Measured
 
-Over **7 runs** (including the two recorded for the videos; 126 answers per boundary), CLI v20261230, 2026-12-31. By question:
+Over **9 runs** (including the two recorded for the videos; 162 answers per boundary), CLI v20261230, 2026-12-31. By question:
 
 | | as exported | named files | titled charts |
 |---|---|---|---|
-| Q1 Halvard May 2026 | 0/21 | 21/21 | 21/21 |
-| Q2 Ostrava March 2025 | 0/21 | 20/21 | 21/21 |
-| Q3 Brisk June 2026 | 0/21 | 21/21 | 21/21 |
-| Q4 Halvard Aug 2025 vs Aug 2026 | 0/21 | 21/21 | 21/21 |
-| Q5 who was ahead in July 2026 | 0/21 | 21/21 | 21/21 |
-| Q6 Ostrava Jan 2025 vs Jan 2026 | 0/21 | 21/21 | 21/21 |
+| Q1 Halvard May 2026 | 0/27 | 27/27 | 27/27 |
+| Q2 Ostrava March 2025 | 0/27 | 26/27 | 27/27 |
+| Q3 Brisk June 2026 | 0/27 | 27/27 | 27/27 |
+| Q4 Halvard Aug 2025 vs Aug 2026 | 0/27 | 27/27 | 27/27 |
+| Q5 who was ahead in July 2026 | 0/27 | 27/27 | 27/27 |
+| Q6 Ostrava Jan 2025 vs Jan 2026 | 0/27 | 27/27 | 27/27 |
 
 - **The index** read all 48 values in every import we have a report for. The chart item named the rival and the year on 0 of 6 charts without
   a title and on 6 of 6 with one, every time.
-- **Prompt tokens** (6 runs; one run's report was not kept). Q1–Q3, one rival and one month: 76–166 as exported, 399–489 with
-  named files, 400–496 with titled charts. The same questions without a boundary are 76. Q5, which names all three
-  rivals: 1,622–2,019 as exported, and still no answer.
-- **As exported, a question about one rival got no chart** in 90 of 90 answer calls (Q1–Q4 and Q6). The checker is a separate call
-  and was given charts in 1 of 30; it said none of them mentions the rival.
-- **1 of the 126 answers under the named files** was "no figure"; its prompt was 466 tokens, so the chart had been attached.
-- The account these runs used has personal notes of its own, and MemoryRouter attached one of them to 9 of those 90
+- **Prompt tokens** (8 runs; one run's report was not kept). Q1–Q3, one rival and one month: 76–166 as exported, 387–489 with
+  named files, 390–496 with titled charts. The same questions without a boundary are 76. Q5, which names all three
+  rivals: 1,442–2,019 as exported, and still no answer.
+- **As exported, a question about one rival got no chart** in 120 of 120 answer calls (Q1–Q4 and Q6). The checker is a separate call
+  and was given charts in 1 of 40; it said none of them mentions the rival.
+- **1 of the 162 answers under the named files** was "no figure"; its prompt was 466 tokens, so the chart had been attached.
+- The account these runs used has personal notes of its own, and MemoryRouter attached one of them to 12 of those 120
   calls (*"The user wants each number to be cited with its source file"*). If your account has personal memory, you may see yours.
 - What MemoryRouter attaches varies from run to run; these are totals over every run.
 
