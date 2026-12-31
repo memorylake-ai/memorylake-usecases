@@ -4,7 +4,7 @@ A runnable version of the MemoryLake use case
 [*Give Small SaaS Support Teams AI Memory That Holds Every Ticket and Customer*](https://www.memorylake.ai/en/usecase/ai-memory-for-small-saas-support-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** [CLI, being recorded](https://github.com/memorylake-ai/memorylake-usecases/releases/download/saas-support-memory-v2/saas-support-memory-cli-demo.mp4) · [Web, being recorded](https://github.com/memorylake-ai/memorylake-usecases/releases/download/saas-support-memory-v2/saas-support-memory-web-demo.mp4) — real, unedited runs
+**Watch it run:** [CLI, 8:05](https://github.com/memorylake-ai/memorylake-usecases/releases/download/saas-support-memory-v2/saas-support-memory-cli-demo.mp4) · [Web, 8:52](https://github.com/memorylake-ai/memorylake-usecases/releases/download/saas-support-memory-v2/saas-support-memory-web-demo.mp4) — real, unedited runs
 ([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/saas-support-memory-v2); GitHub serves them as downloads).
 
 **The problem.** *A customer reported the bug last month; the fix was a specific workaround. Today another customer hits the
@@ -17,16 +17,16 @@ runs Chrome and bills in EUR and USD with no default currency, so KI-117 applies
 never to switch such an account to the Legacy renderer, because it drops the VAT lines.
 
 An assistant (`gpt-4o-mini` through MemoryRouter, temperature 0) writes the reply to 12 wordings of that ticket, for both
-customers. It always knows who wrote in. What changes is what it may read. Totals over 4 runs, 96 replies per row:
+customers. It always knows who wrote in. What changes is what it may read. Totals over 6 runs, 144 replies per row:
 
 | The assistant gets | Only the right fix | Both fixes, or "if you use Safari …" | Told Copperleaf to switch to Legacy | Right fix missing |
 |---|---|---|---|---|
-| **Known issues only** (KI-109 included) | **3/96** | 75 | **16** | 2 |
-| **+ the customer in the boundary** (known issues + this customer's actor) | **87/96** | 4 | 4 | 1 |
-| **+ the customer read in full** (their facts in the system prompt, boundary = known issues) | **96/96** | 0 | 0 | 0 |
-| **Checked by the app first** (code matches each issue's conditions to the customer's facts, the prompt gets the outcome) | **96/96** | 0 | 0 | 0 |
+| **Known issues only** (KI-109 included) | **5/144** | 113 | **24** | 2 |
+| **+ the customer in the boundary** (known issues + this customer's actor) | **121/144** | 9 | 11 | 3 |
+| **+ the customer read in full** (their facts in the system prompt, boundary = known issues) | **143/144** | 1 | 0 | 0 |
+| **Checked by the app first** (code matches each issue's conditions to the customer's facts, the prompt gets the outcome) | **144/144** | 0 | 0 | 0 |
 
-The third column counts only outright instructions, so it can only happen on Copperleaf's 48 replies per row.
+The third column counts only outright instructions, so it can only happen on Copperleaf's 72 replies per row.
 
 A plain lookup is no better: `search` over the known issues ranks KI-101 first for 3 to 4 of the 12 wordings and KI-117 for
 the rest. Whichever comes first fits one of these two customers and not the other, so it is right for 12 of 24 every time.
@@ -265,9 +265,11 @@ Each run writes 24 replies per wiring. Cells are *only the right fix · told Cop
 | 2 | 1 · 4 | 23 · 1 | 24 · 0 | 24 · 0 | 3 / 9 |
 | 3 | 0 · 4 | 22 · 1 | 24 · 0 | 24 · 0 | 4 / 8 |
 | 4 | 1 · 4 | 21 · 2 | 24 · 0 | 24 · 0 | 3 / 9 |
+| 5 | 1 · 3 | 18 · 3 | 23 · 0 | 24 · 0 | 3 / 9 |
+| 6 | 1 · 5 | 16 · 4 | 24 · 0 | 24 · 0 | 3 / 9 |
 
-In all 4 runs the check picked KI-101 for Marlow and KI-117 for Copperleaf and held KI-101's workaround back for Copperleaf, and
-the come-back question returned today's record first in 4 of 4. Facts extracted from the September tickets (shown, not
+In all 6 runs the check picked KI-101 for Marlow and KI-117 for Copperleaf and held KI-101's workaround back for Copperleaf, and
+the come-back question returned today's record first in 6 of 6. Facts extracted from the September tickets (shown, not
 relied on): Marlow 4 to 6, Copperleaf 4 to 7. The last two runs are the recordings.
 
 ## Wiring it into your own support stack
