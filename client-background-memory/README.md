@@ -4,6 +4,9 @@ A runnable version of the MemoryLake use case
 [*Give Customer Success Teams AI That Already Knows Each Client*](https://www.memorylake.ai/en/usecase/ai-memory-for-client-onboarding-teams),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
+**Watch it run:** [CLI, 13:04](https://github.com/memorylake-ai/memorylake-usecases/releases/download/client-background-memory-v2/client-background-memory-cli-demo.mp4) · [Web, 14:29](https://github.com/memorylake-ai/memorylake-usecases/releases/download/client-background-memory-v2/client-background-memory-web-demo.mp4)
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/client-background-memory-v2); GitHub serves them as downloads).
+
 **The problem.** An onboarding assistant needs two kinds of memory: the team's shared playbook (how we normally do SSO,
 regions, imports, training) and each client's background (the few things where *this* client is different). The obvious
 wiring is one boundary per client over both. The app knows whose page is open, so it picks that client's boundary and
@@ -15,14 +18,14 @@ notes, worded just like the question, come back instead.
 **What this demo shows.** Tallyfield (fictional dispatch software) has three clients in onboarding. Northwind Freight signs
 in with Okta, must stay in Frankfurt, can only export XML and trains after 18:00; Copperline Couriers must be in us-west-2
 and sends shipments through the API as JSON; Lakemont Grocers has no SSO and trains on Saturdays. The assistant answers
-through MemoryRouter (`router chat`, `gpt-4o-mini`, temperature 0). Totals over 5 runs:
+through MemoryRouter (`router chat`, `gpt-4o-mini`, temperature 0). Totals over 7 runs:
 
 | Wiring | Client exceptions right | Told the standard path instead | Standard-path questions right (control) |
 |---|---|---|---|
-| **Week 1**: one boundary, "their", playbook of 12 notes | **31/40** | 9 | 20/20 |
-| **Month 12**: the same, playbook of 293 notes | **0/40** | 40 | 20/20 |
-| **Month 12, client named**: the app writes the client's name into the question | **40/40** | 0 | 15/20 |
-| **Month 12, background first**: the client's facts, all of them (`fact list --actors`), in the system prompt; the boundary covers the playbook only; the question stays "their" | **40/40** | 0 | 20/20 |
+| **Week 1**: one boundary, "their", playbook of 12 notes | **43/56** | 13 | 28/28 |
+| **Month 12**: the same, playbook of 293 notes | **0/56** | 56 | 28/28 |
+| **Month 12, client named**: the app writes the client's name into the question | **56/56** | 0 | 21/28 |
+| **Month 12, background first**: the client's facts, all of them (`fact list --actors`), in the system prompt; the boundary covers the playbook only; the question stays "their" | **56/56** | 0 | 27/28 |
 
 The third row is the cheap repair: the app writes the client's name into the question. It works because every stored fact
 starts with that name. Facts copied from an email or a call usually do not (*"We sign in with Okta"*), so step 8 stores the
@@ -30,8 +33,8 @@ same facts in the client's own words and asks the exception questions again:
 
 | Facts say "we" | Client exceptions right |
 |---|---|
-| Client named in the question | **10/40** |
-| Background first | **40/40** |
+| Client named in the question | **15/56** |
+| Background first | **56/56** |
 
 Reading the background whole does not depend on wording, which is what the use-case page means by *client identity loaded
 before the first message*. A client's background is a handful of facts: read all of it, put it in front, and let
@@ -257,20 +260,20 @@ the client's facts and the boundaries that read them.
 
 ## Measured
 
-5 runs. Answers from all runs were graded with the final grading rules.
+7 runs. Answers from all runs were graded with the final grading rules.
 
 - **Client exceptions right per run, of 8**: week 1 6 to 7 · month 12 0 · client named 8 · background first 8 · own
   words, client named 1 to 3 · own words, background first 8.
-- **Which exceptions were missed**: week 1: Northwind's import format 4×, Copperline's import format 5×. Client named:
-  none. Background first: none. Own words, client named: Northwind's sign-in 5×, Northwind's data region 5×, Northwind's
-  import format 5×, Northwind's training slot 4×, Copperline's data region 5×, Copperline's import format 5×, Lakemont's
+- **Which exceptions were missed**: week 1: Northwind's import format 6×, Copperline's import format 7×. Client named:
+  none. Background first: none. Own words, client named: Northwind's sign-in 7×, Northwind's data region 7×, Northwind's
+  import format 7×, Northwind's training slot 5×, Copperline's data region 7×, Copperline's import format 7×, Lakemont's
   training slot 1×. Own words, background first: none.
-- **The control**: the standard-path misses were, week 1: none; month 12: none; client named: Copperline's sign-in 5×;
-  background first: none. With the client named, MemoryRouter attaches nothing to Copperline's sign-in question (78
-  prompt tokens with the boundary, 78 without it), and the assistant makes up an identity provider; asked with "their",
-  the playbook's notes come along (546 tokens).
-- **The checker** found the client's line among the attached entries in 31 of 40 calls (week 1), 0 of 40 calls (month
-  12), 40 of 40 calls (client named). In 7 of the month-12 calls it copied out nothing. It is its own call, so what it
+- **The control**: the standard-path misses were, week 1: none; month 12: none; client named: Copperline's sign-in 7×;
+  background first: Copperline's training slot 1×. With the client named, MemoryRouter attaches nothing to Copperline's
+  sign-in question (78 prompt tokens with the boundary, 78 without it), and the assistant makes up an identity provider;
+  asked with "their", the playbook's notes come along (546 tokens).
+- **The checker** found the client's line among the attached entries in 44 of 56 calls (week 1), 0 of 56 calls (month
+  12), 56 of 56 calls (client named). In 9 of the month-12 calls it copied out nothing. It is its own call, so what it
   got can differ a little from what the answer's call got.
 - **Before building**, one pass over the 8 exceptions with a near-identical playbook (295 notes) and an earlier turn in
   the conversation that names the client (*"I'm working on Northwind Freight's onboarding today."*): 7 of 8 right. The
@@ -279,7 +282,7 @@ the client's facts and the boundaries that read them.
   the right nor the wrong value (*"No file format needed; use JSON"* is JSON). Every reply is printed so you can
   disagree with it.
 - One model (`gpt-4o-mini`) was measured for the answers.
-- Each run: 88 MemoryRouter calls, 21,797–24,494 prompt + 4,453–4,743 reply tokens, 8:38 to 11:16 (min:s); most of the
+- Each run: 88 MemoryRouter calls, 21,797–24,494 prompt + 4,453–4,767 reply tokens, 8:38 to 11:16 (min:s); most of the
   spread is waiting for the service.
 
 ## Use it in your own app
