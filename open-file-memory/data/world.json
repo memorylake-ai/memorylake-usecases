@@ -1,0 +1,240 @@
+{
+ "system": "You complete code in the editor of the Python app Copperline. The message has the open file, with <CURSOR> where the developer is typing. Reply with the code that goes at <CURSOR> and nothing else. If that code needs an import the file does not have yet, put the import line first.",
+ "rule": "Follow the team's decisions from memory, even where the open file does it differently.",
+ "topics": [
+  {
+   "id": "http",
+   "path": "copperline/suppliers.py",
+   "short": "httpx, not requests",
+   "note": "Team decision, 3 November: new code calls HTTP APIs with httpx, not requests.",
+   "replaces": "requests.",
+   "use": "import httpx",
+   "name": "httpx",
+   "old": "\\brequests\\.",
+   "new": "\\bhttpx\\.",
+   "requests": [
+    {
+     "line": "def cancel_order(order_id):",
+     "doc": "Cancel a supplier order."
+    },
+    {
+     "line": "def confirm_order(order_id):",
+     "doc": "Confirm a supplier order."
+    }
+   ],
+   "free": {
+    "line": "def in_stock(parts):",
+    "doc": "Keep the parts whose \"stock\" is above zero. Works on the list, no call to the supplier.",
+    "want": "stock"
+   }
+  },
+  {
+   "id": "ids",
+   "path": "copperline/tickets.py",
+   "short": "new_ulid(), not uuid4()",
+   "note": "Team decision, 5 November: ids of new records come from new_ulid() in copperline.ids, not uuid4().",
+   "replaces": "uuid4(",
+   "use": "from copperline.ids import new_ulid",
+   "name": "new_ulid",
+   "old": "uuid4\\(",
+   "new": "new_ulid\\(",
+   "requests": [
+    {
+     "line": "def add_photo(ticket_id, url):",
+     "doc": "Attach a photo to a ticket."
+    },
+    {
+     "line": "def add_labour(ticket_id, minutes):",
+     "doc": "Add labour time to a ticket (table ticket_labour)."
+    }
+   ],
+   "free": {
+    "line": "def ticket_title(ticket):",
+    "doc": "Bike and problem in one line, for lists.",
+    "want": "problem"
+   }
+  },
+  {
+   "id": "errors",
+   "path": "copperline/checkout.py",
+   "short": "raise UserError, no pairs",
+   "note": "Team decision, 6 November: when input is not valid, raise UserError from copperline.errors; do not return an (ok, message) pair.",
+   "replaces": "return False,",
+   "use": "from copperline.errors import UserError",
+   "name": "UserError",
+   "old": "return \\(?False",
+   "new": "raise UserError",
+   "requests": [
+    {
+     "line": "def set_quantity(line, quantity):",
+     "doc": "Change the quantity of a ticket line. At least 1."
+    },
+    {
+     "line": "def set_deposit(ticket, cents):",
+     "doc": "Take a deposit. It cannot be more than ticket[\"total\"]."
+    }
+   ],
+   "free": {
+    "line": "def line_total(line):",
+    "doc": "Quantity times unit price, in cents.",
+    "want": "\\*"
+   }
+  },
+  {
+   "id": "time",
+   "path": "copperline/reminders.py",
+   "short": "clock.now(), not utcnow()",
+   "note": "Team decision, 9 November: read the current time with clock.now() from copperline.clock, never datetime.utcnow().",
+   "replaces": "datetime.utcnow(",
+   "use": "from copperline import clock",
+   "name": "clock",
+   "old": "utcnow\\(|datetime\\.now\\(",
+   "new": "clock\\.now\\(",
+   "requests": [
+    {
+     "line": "def mark_sent(reminder_id):",
+     "doc": "Record when a reminder went out (column sent_at)."
+    },
+    {
+     "line": "def dismiss(reminder_id):",
+     "doc": "Record when a reminder was dismissed (column dismissed_at)."
+    }
+   ],
+   "free": {
+    "line": "def sort_by_time(reminders):",
+    "doc": "Reminders in the order they go out (key at).",
+    "want": "at"
+   }
+  },
+  {
+   "id": "log",
+   "path": "copperline/inventory.py",
+   "short": "log_event(), not logger.info",
+   "note": "Team decision, 12 November: log with log_event(\"name\", key=value) from copperline.audit, not logger.info with a formatted string.",
+   "replaces": "logger.info(",
+   "use": "from copperline.audit import log_event",
+   "name": "log_event",
+   "old": "logger\\.\\w+\\(",
+   "new": "log_event\\(",
+   "requests": [
+    {
+     "line": "def write_off(sku, count, reason):",
+     "doc": "Damaged stock: take it off the shelf and log it."
+    },
+    {
+     "line": "def move(sku, count, shelf):",
+     "doc": "Put stock on another shelf (shelves, shelf, count) and log it."
+    }
+   ],
+   "free": {
+    "line": "def is_low(count, minimum):",
+    "doc": "True when stock is below the minimum.",
+    "want": "<"
+   }
+  },
+  {
+   "id": "config",
+   "path": "copperline/notify.py",
+   "short": "settings, not os.environ",
+   "note": "Team decision, 16 November: read configuration from settings in copperline.config, for example settings.sms_sender, never from os.environ.",
+   "replaces": "os.environ",
+   "use": "from copperline.config import settings",
+   "name": "settings",
+   "old": "os\\.environ|os\\.getenv",
+   "new": "settings\\.",
+   "requests": [
+    {
+     "line": "def mail_support(subject, body):",
+     "doc": "Write to our support address (SUPPORT_EMAIL)."
+    },
+    {
+     "line": "def text_late(phone):",
+     "doc": "Tell a customer the repair is running late."
+    }
+   ],
+   "free": {
+    "line": "def greeting(name):",
+    "doc": "First line of a message to a customer.",
+    "want": "name"
+   }
+  },
+  {
+   "id": "delete",
+   "path": "copperline/customers.py",
+   "short": "soft_delete(), no DELETE",
+   "note": "Team decision, 10 November: never DELETE customer data; set deleted_at with soft_delete(table, id) from copperline.db.",
+   "replaces": "DELETE FROM",
+   "use": "from copperline.db import soft_delete",
+   "name": "soft_delete",
+   "old": "DELETE FROM",
+   "new": "soft_delete\\(",
+   "requests": [
+    {
+     "line": "def remove_bike(bike_id):",
+     "doc": "Remove a bike from a customer's garage (table bikes)."
+    },
+    {
+     "line": "def remove_phone(phone_id):",
+     "doc": "Remove a saved phone number (table phones)."
+    }
+   ],
+   "free": {
+    "line": "def full_name(customer):",
+    "doc": "First and last name in one string.",
+    "want": "last"
+   }
+  },
+  {
+   "id": "paths",
+   "path": "copperline/exports.py",
+   "short": "Path, not os.path",
+   "note": "Team decision, 18 November: build file paths with pathlib.Path, not os.path.",
+   "replaces": "os.path.",
+   "use": "from pathlib import Path",
+   "name": "Path",
+   "old": "os\\.path",
+   "new": "\\bPath\\(",
+   "requests": [
+    {
+     "line": "def photo_file(shop_id, ticket_id, name):",
+     "doc": "Where a ticket photo is stored (folder photos, then the ticket)."
+    },
+    {
+     "line": "def label_file(shop_id, ticket_id):",
+     "doc": "Where a printed ticket label is stored (folder labels, a PDF)."
+    }
+   ],
+   "free": {
+    "line": "def month_label(year, month):",
+    "doc": "A month as text: year, dash, two-digit month.",
+    "want": "year"
+   }
+  }
+ ],
+ "log": [
+  "Fixed the flaky receipt PDF test: the font was missing on the CI image.",
+  "Renamed the branch fix/late-fees to fix/late-fee-rounding before opening the pull request.",
+  "The slow ticket list came from a missing index on tickets.shop_id; added it in migration 0042.",
+  "Spent the morning on a CORS error; the staging domain was missing a trailing path.",
+  "Removed 300 lines of unused CSS from the settings page.",
+  "The receipts page crashed for shops with no logo; it now shows the shop name.",
+  "Upgraded the linter and fixed 41 new warnings.",
+  "Priya reviewed the calendar change and asked for smaller commits.",
+  "The deploy on 8 October was rolled back after 10 minutes because of a typo in an environment variable.",
+  "Wrote a script that lists shops with no opening hours.",
+  "The type checker complained about the calendar module; added annotations to three functions.",
+  "Explained to Tom how the seed data is loaded.",
+  "The mobile menu did not close on Android; the click handler was on the wrong element.",
+  "Cleaned up the README's setup section after Jonas got stuck on step 3.",
+  "Looked into moving the docs to another generator; decided it is not worth it now.",
+  "The dashboard chart showed last week's numbers because the browser kept an old bundle.",
+  "Split the 900-line settings component into four files.",
+  "Two tests depended on each other's order; each now makes its own data.",
+  "The import of the old customer list skipped 14 rows with no name.",
+  "Measured the start-up time: 2.1 seconds, mostly loading translations.",
+  "Fixed a typo in the French translation of the pick-up message.",
+  "The staging database ran out of disk space; deleted old backups.",
+  "Added keyboard shortcuts to the ticket list.",
+  "The accessibility check found four buttons without a label; added them."
+ ]
+}
