@@ -244,7 +244,7 @@ table.lint details .reply{margin-top:6px;white-space:pre-wrap;font-size:12.5px}
 .memfact.rule{border-left:3px solid var(--accent,#2563eb)}
 table.lint td.num, table.lint th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.lint tr.hl td { background: rgba(37, 99, 235, 0.05); }
-table.lint td .mark + .mark { margin-left: 4px; }
+table.lint td .mark { display: inline-block; margin: 1px 4px 1px 0; }
 table.lint td:nth-child(1), table.lint td:nth-child(2) { white-space: nowrap; }
 table.lint.census td:nth-child(2) { white-space: normal; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }

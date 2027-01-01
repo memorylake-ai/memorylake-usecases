@@ -80,9 +80,9 @@
     return `<h1>The credits table becomes facts</h1>
       <p class="lead">Two copies, each one project and one boundary: what the agent may read. Which of the facts reach the model, MemoryRouter decides call by call.</p>
       <div class="cols">${box("A, B and D", "records", "One fact per credit. B adds a rule to the system prompt; D adds a total that the app works out.")}${box("C", "total", "The same facts, and one more: the month's running total, which the app rewrites.")}</div>
-      <div class="cols" style="margin-top:16px"><div class="card"><h3 style="margin-top:0">What it was</h3><div class="reply">${esc("SELECT SUM(amount), COUNT(*)\n  FROM credits\n WHERE status = 'issued'\n   AND day >= '2026-10-01';")}</div></div>
+      <div class="cols" style="margin-top:16px"><div class="card"><h3 style="margin-top:0">What it was</h3><div class="reply mono">${esc("SELECT SUM(amount), COUNT(*)\n  FROM credits\n WHERE status = 'issued'\n   AND day >= '2026-10-01';")}</div></div>
       <div class="card"><h3 style="margin-top:0">What the agent asks now</h3><div class="reply">${esc(S.data.ask_total.split(" End with")[0])}</div></div></div>
-      <div class="card"><h3 style="margin-top:0">In both: ${S.data.past.length} credits from July to September</h3><div class="factlist">${S.data.past.map((f) => `<div class="factline">${esc(f)}</div>`).join("")}</div></div>`;
+      <div class="card" style="margin-top:16px"><h3 style="margin-top:0">In both: ${S.data.past.length} credits from July to September</h3><div class="factlist">${S.data.past.map((f) => `<div class="factline">${esc(f)}</div>`).join("")}</div></div>`;
   }
 
   const mark = (r) => `<span class="mark ${r.ok ? "ok" : "bad"}">${r.ok ? "✓" : "✗"} ${esc(usd(r.said))}</span>`;
