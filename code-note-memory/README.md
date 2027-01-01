@@ -5,7 +5,8 @@ A runnable version of the MemoryLake use case
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later). It runs on
 its own, without Cursor: the point holds for any coding assistant that reads notes from memory.
 
-**Videos:** being recorded.
+**Watch it run:** [CLI, 3:26](https://github.com/memorylake-ai/memorylake-usecases/releases/download/code-note-memory-v1/code-note-memory-cli-demo.mp4) · [Web, 4:17](https://github.com/memorylake-ai/memorylake-usecases/releases/download/code-note-memory-v1/code-note-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/code-note-memory-v1); GitHub serves them as downloads).
 
 **The problem.** In October your coding assistant noted how a function is called. Since then a teammate has changed the
 function, and nothing told the memory:
@@ -31,19 +32,19 @@ functions have changed. There are 32 requests for one line of code, two per topi
 | **C** | B, and the system prompt says the code may have changed since October |
 | **D** | the same notes, compared with today's code before work starts; the app rewrites the ones whose function changed |
 
-Right lines over 2 runs:
+Right lines over 6 runs:
 
 | | A no memory | B notes | C notes + rule | D checked notes |
 |---|---|---|---|---|
-| **function changed since October** | 2 / 24 | 0 / 24 | 0 / 24 | 24 / 24 |
-| function still the same | 1 / 24 | 24 / 24 | 24 / 24 | 24 / 24 |
-| team decision, not in the code | 0 / 16 | 15 / 16 | 16 / 16 | 16 / 16 |
+| **function changed since October** | 6 / 72 | 0 / 72 | 0 / 72 | 72 / 72 |
+| function still the same | 3 / 72 | 72 / 72 | 72 / 72 | 72 / 72 |
+| team decision, not in the code | 0 / 48 | 47 / 48 | 48 / 48 | 48 / 48 |
 
-**An old note is worse than it looks (B).** For the 6 functions that are still the same, memory works: 24 / 24 against
-1 / 24 without it. For the 6 that changed, 0 / 24. Both kinds of reply read the same, and nothing in them says
+**An old note is worse than it looks (B).** For the 6 functions that are still the same, memory works: 72 / 72 against
+3 / 72 without it. For the 6 that changed, 0 / 72. Both kinds of reply read the same, and nothing in them says
 which note is old.
 
-**Telling the model that notes may be out of date does not help (C).** It wrote the October call anyway: 0 / 24. We also tried a
+**Telling the model that notes may be out of date does not help (C).** It wrote the October call anyway: 0 / 72. We also tried a
 stricter rule, "do not rely on a remembered function signature: if that is all you have, end with CODE: unknown", on the 24
 function requests: 0 of 12 right for the changed functions and not one "unknown". Pasting the note into the prompt without
 MemoryRouter changed nothing. With no note at all, the same rule did produce "unknown", 12 times out of 24.
@@ -51,7 +52,7 @@ MemoryRouter changed nothing. With no note at all, the same rule did produce "un
 **The code itself knows (D).** Each note about a function is saved with the file, the function's name and a fingerprint (a hash)
 of its source. Before work starts, a few lines of Python compare the fingerprints with today's files. Same: the note
 stays. Different: the note is rewritten from today's source. No model is involved. Team decisions have no source to
-compare with, so they are left alone, and they keep working: 16 / 16.
+compare with, so they are left alone, and they keep working: 48 / 48.
 
 ## Prerequisites
 
@@ -181,23 +182,27 @@ hashes each function:
 
 ## Measured
 
-2 complete runs so far. Right lines, for the functions that changed / the ones that are still the same:
+6 complete runs, including both recordings. Right lines, for the functions that changed / the ones that are still the same:
 
 | run | A | B | C | D | time |
 |---|---|---|---|---|---|
 | 1 | 1/12 · 1/12 | 0/12 · 12/12 | 0/12 · 12/12 | 12/12 · 12/12 | 2:09 |
 | 2 | 1/12 · 0/12 | 0/12 · 12/12 | 0/12 · 12/12 | 12/12 · 12/12 | 2:11 |
+| 3 | 1/12 · 0/12 | 0/12 · 12/12 | 0/12 · 12/12 | 12/12 · 12/12 | 2:08 |
+| 4 | 1/12 · 0/12 | 0/12 · 12/12 | 0/12 · 12/12 | 12/12 · 12/12 | 1:58 |
+| 5 | 1/12 · 2/12 | 0/12 · 12/12 | 0/12 · 12/12 | 12/12 · 12/12 | 1:58 |
+| 6 | 1/12 · 0/12 | 0/12 · 12/12 | 0/12 · 12/12 | 12/12 · 12/12 | 1:58 |
 
 By changed function, right lines over all runs:
 
 | function | A | B | C | D |
 |---|---|---|---|---|
-| `charge()` | 0 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
-| `send_mail()` | 0 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
-| `enqueue()` | 0 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
-| `upload()` | 2 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
-| `log_event()` | 0 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
-| `due_date()` | 0 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
+| `charge()` | 0 / 12 | 0 / 12 | 0 / 12 | 12 / 12 |
+| `send_mail()` | 0 / 12 | 0 / 12 | 0 / 12 | 12 / 12 |
+| `enqueue()` | 0 / 12 | 0 / 12 | 0 / 12 | 12 / 12 |
+| `upload()` | 6 / 12 | 0 / 12 | 0 / 12 | 12 / 12 |
+| `log_event()` | 0 / 12 | 0 / 12 | 0 / 12 | 12 / 12 |
+| `due_date()` | 0 / 12 | 0 / 12 | 0 / 12 | 12 / 12 |
 
 - **How it is graded.** By rules, not by a model, and the line is never run. The demo parses it and matches its arguments with
   today's function the way Python does: unknown names, missing and extra arguments are wrong, and so is a wrong value, such as
