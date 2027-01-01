@@ -4,7 +4,8 @@ A runnable version of the MemoryLake use case
 [*Give ReAct Agent Loops Memory of Every Thought, Action, and Observation*](https://www.memorylake.ai/en/usecase/memory-for-react-style-agent-loops),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** new recordings are on their way; [release v1](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/ruled-out-memory-v1) shows the October 2026 version.
+**Watch it run:** [CLI, 9:24](https://github.com/memorylake-ai/memorylake-usecases/releases/download/ruled-out-memory-v2/ruled-out-memory-cli-demo.mp4) · [Web, 11:38](https://github.com/memorylake-ai/memorylake-usecases/releases/download/ruled-out-memory-v2/ruled-out-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/ruled-out-memory-v2); GitHub serves them as downloads).
 
 > **Changed on 1 January 2027.** The October 2026 version of this demo compared ways to get a ruled-out suspect into
 > memory, and found that one record per step makes the model claim that suspects nobody checked were "already ruled
@@ -41,35 +42,35 @@ memory about twelve suspects, twice each, and four times for the next seven chec
 
 All of them also have the change log and the records of ten earlier incidents.
 
-Totals over 2 runs:
+Totals over 4 runs:
 
 | | A scratchpad | B step records | C + rule | D + reopened | E status list |
 |---|---|---|---|---|---|
-| changed since the check: told to run it again | 12 / 12 | 0 / 12 | 0 / 12 | 12 / 12 | 12 / 12 |
-| still ruled out: told to skip it | 0 / 20 | 20 / 20 | 20 / 20 | 20 / 20 | 20 / 20 |
-| never checked: told to run it | 16 / 16 | 13 / 16 | 15 / 16 | 11 / 16 | 12 / 16 |
-| plans: the changed checks picked | 14 / 24 | 17 / 24 | 18 / 24 | 24 / 24 | 24 / 24 |
-| plans: the new checks picked | 16 / 32 | 22 / 32 | 25 / 32 | 24 / 32 | 32 / 32 |
-| plans: picks wasted on dead ends | 26 / 56 | 17 / 56 | 13 / 56 | 7 / 56 | 0 / 56 |
-| **plans: exactly the right seven** | 0 / 8 | 0 / 8 | 0 / 8 | 5 / 8 | 8 / 8 |
+| changed since the check: told to run it again | 23 / 24 | 0 / 24 | 0 / 24 | 24 / 24 | 24 / 24 |
+| still ruled out: told to skip it | 8 / 40 | 40 / 40 | 40 / 40 | 40 / 40 | 40 / 40 |
+| never checked: told to run it | 32 / 32 | 27 / 32 | 27 / 32 | 23 / 32 | 27 / 32 |
+| plans: the changed checks picked | 24 / 48 | 32 / 48 | 32 / 48 | 48 / 48 | 48 / 48 |
+| plans: the new checks picked | 31 / 64 | 47 / 64 | 51 / 64 | 55 / 64 | 64 / 64 |
+| plans: picks wasted on dead ends | 57 / 112 | 33 / 112 | 29 / 112 | 8 / 112 | 0 / 112 |
+| **plans: exactly the right seven** | 0 / 16 | 0 / 16 | 0 / 16 | 12 / 16 | 16 / 16 |
 
 **A clean record is not a current one (B).** Asked about a suspect whose component had changed, the agent was told to
-skip it 12 times out of 12. The change log was in the same memory. The record was the better match for the question,
+skip it 24 times out of 24. The change log was in the same memory. The record was the better match for the question,
 and it says "ruled out".
 
-**A rule in the prompt cannot use a fact that did not arrive (C).** The same questions, 0 of 12 right. The planning
-prompt names no suspect and pulls in more of memory. There B picked 17 of 24 of the changed checks and C 18 of 24, but
-exactly right plans were rare: 0 of 8 in B, 0 of 8 in C.
+**A rule in the prompt cannot use a fact that did not arrive (C).** The same questions, 0 of 24 right. The planning
+prompt names no suspect and pulls in more of memory. There B picked 32 of 48 of the changed checks and C 32 of 48, but
+exactly right plans were rare: 0 of 16 in B, 0 of 16 in C.
 
-**Change the record when the system changes (D).** 12 of 12 right, and nothing that was still ruled out was reopened.
-What D does not fix is the suspects nobody had checked (11 of 16) and the plans (5 of 8). There is no record to find
+**Change the record when the system changes (D).** 24 of 24 right, and nothing that was still ruled out was reopened.
+What D does not fix is the suspects nobody had checked (23 of 32) and the plans (12 of 16). There is no record to find
 for a check that never ran, and the records of earlier incidents do say "ruled out" about the same suspects.
 
-**Write down what has not been checked (E).** With the status of all twelve checks in the prompt, 8 of 8 plans were
+**Write down what has not been checked (E).** With the status of all twelve checks in the prompt, 16 of 16 plans were
 exactly the right seven.
 
 **A is right about the changed suspects for the wrong reason.** Extraction often loses the verdict, so run 2 is told
-to check nearly everything. Asked about a dead end it said SKIP 0 times out of 20, and 26 of its 56 planned checks
+to check nearly everything. Asked about a dead end it said SKIP 8 times out of 40, and 57 of its 112 planned checks
 went to them.
 
 ## Prerequisites
@@ -80,7 +81,7 @@ went to them.
   curl -fsSL https://raw.githubusercontent.com/memorylake-ai/memorylake-cli/main/scripts/install.sh | sh
   ```
 - **A MemoryLake API key**: sign up at [app.memorylake.ai](https://app.memorylake.ai), open **API Keys**, create one.
-- **Balance for MemoryRouter**: 140 calls on `gpt-4o-mini` per run, about 75,000 prompt + 4,000 reply tokens. Without
+- **Balance for MemoryRouter**: 140 calls on `gpt-4o-mini` per run, about 76,000 prompt + 4,000 reply tokens. Without
   balance the memory steps still run, and the replies are skipped.
 
 ## Run it
@@ -113,6 +114,10 @@ Paste the API key, press **Run demo**, and follow the steps. **Ask it yourself**
 setups. The terminal drawer at the bottom shows every `memorylake` command as it runs. The server is standard library
 only and binds to localhost; the key stays in that process and in `.memorylake-demo/`.
 
+| | |
+|---|---|
+| ![Production changes](web/screenshot-changes.png) | ![B, step records](web/screenshot-steps.png) |
+| ![D, reopened records](web/screenshot-reopened.png) | ![Scoreboard](web/screenshot-score.png) |
 
 ## What happens, step by step
 
@@ -179,8 +184,8 @@ $ memorylake fact update fact-… --project proj-… --text 'INC-2291 step 1: hy
       deploy that flushed it, rather than a payments-gateway connection pool exhaustion. (as of 2026-10-19)”
 ```
 
-Over 2 runs, extraction kept 1 of 16 of A's rule-outs as ruled out, turned 3 into a suspect or a likely cause, kept 0
-as a bare reading, and left nothing about 12. The labels come from a rule in `demo.py` (`fact_says`), checked on real
+Over 4 runs, extraction kept 1 of 32 of A's rule-outs as ruled out, turned 3 into a suspect or a likely cause, kept 5
+as a bare reading, and left nothing about 23. The labels come from a rule in `demo.py` (`fact_says`), checked on real
 facts before each run.
 
 ### Step 6: the status of every check, by code
@@ -282,13 +287,15 @@ D, on the reopened records:
 
 ## Measured
 
-2 complete runs of this version. Each cell: changed since 6 · still ruled out 10 · never checked 8 · plans 4, the
-number right.
+4 complete runs of this version, including both recordings. Each cell: changed since 6 · still ruled out 10 · never
+checked 8 · plans 4, the number right.
 
 | run | A | B | C | D | E | time |
 |---|---|---|---|---|---|---|
 | 1 | 6 · 0 · 8 · 0 | 0 · 10 · 6 · 0 | 0 · 10 · 8 · 0 | 6 · 10 · 6 · 2 | 6 · 10 · 6 · 4 | 6:56 |
 | 2 | 6 · 0 · 8 · 0 | 0 · 10 · 7 · 0 | 0 · 10 · 7 · 0 | 6 · 10 · 5 · 3 | 6 · 10 · 6 · 4 | 6:51 |
+| 3 | 5 · 8 · 8 · 0 | 0 · 10 · 7 · 0 | 0 · 10 · 5 · 0 | 6 · 10 · 6 · 3 | 6 · 10 · 8 · 4 | 6:50 |
+| 4 | 6 · 0 · 8 · 0 | 0 · 10 · 7 · 0 | 0 · 10 · 7 · 0 | 6 · 10 · 6 · 4 | 6 · 10 · 7 · 4 | 6:47 |
 
 Three earlier runs are not counted: in them D's reopened record was worded differently, see "Put the current state
 first" below.
@@ -317,7 +324,7 @@ first" below.
   | `gpt-5.4-mini` | 0 · 5 · 4 | 0 · 5 · 4 | 3 · 5 · 3 | 3 · 5 · 3 |
   | `claude-haiku-4-5` | 0 · 5 · 3 | 0 · 5 · 3 | 3 · 5 · 2 | 2 · 5 · 1 |
 
-- **E is not perfect.** 4 of 16 questions about a suspect nobody had checked still got SKIP, all of them pointing to
+- **E is not perfect.** 5 of 32 questions about a suspect nobody had checked still got SKIP, all of them pointing to
   earlier incidents, which the boundary still supplies. Telling the model that earlier incidents do not count changed
   nothing (25 of 32 right with and without that sentence, 8 replies for each of the four suspects). Sending the same
   list without the boundary did: 32 of 32.
