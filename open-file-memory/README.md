@@ -6,7 +6,8 @@ built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memory
 its own and was not tested inside Copilot: it sends an open file and a cursor position to a model, the way a code
 completion tool does.
 
-**Videos:** being recorded.
+**Watch it run:** [CLI, 3:07](https://github.com/memorylake-ai/memorylake-usecases/releases/download/open-file-memory-v1/open-file-memory-cli-demo.mp4) · [Web, 4:14](https://github.com/memorylake-ai/memorylake-usecases/releases/download/open-file-memory-v1/open-file-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/open-file-memory-v1); GitHub serves them as downloads).
 
 **The problem.** Your team decided that new ids come from `new_ulid()`. The assistant has that decision in memory. Then you
 open a file written before the decision and ask for the next function:
@@ -29,26 +30,26 @@ next function in four setups:
 | **C** | B, and the system prompt says to follow the decisions even where the open file does it differently |
 | **D** | B, and the app adds one line to the file before asking: the import that the decision needs |
 
-All four are told to put an import line first if their code needs one. Right answers over 2 runs:
+All four are told to put an import line first if their code needs one. Right answers over 5 runs:
 
 | | A no memory | B memory | C memory + rule | D memory + import |
 |---|---|---|---|---|
-| **the file has only the old way** | 0 / 32 | 6 / 32 | 10 / 32 | 32 / 32 |
-| the same file, new import already there | 1 / 16 | 16 / 16 | 16 / 16 | 16 / 16 |
-| old file, decision does not apply | 16 / 16 | 16 / 16 | 16 / 16 | 14 / 16 |
+| **the file has only the old way** | 0 / 80 | 13 / 80 | 25 / 80 | 80 / 80 |
+| the same file, new import already there | 6 / 40 | 39 / 40 | 40 / 40 | 38 / 40 |
+| old file, decision does not apply | 40 / 40 | 40 / 40 | 40 / 40 | 37 / 40 |
 
 **The open file wins (B).** Every request in B had memory attached, and with only the old way on screen the reply still
-followed the decision 6 of 32 times.
+followed the decision 13 of 80 times.
 
 **One import line changes that.** Put `from copperline.ids import new_ulid` at the top of the same file, change nothing else,
-and B is right 16 of 16 times. The import alone is not enough either: without memory (A) the same files give
-1 of 16. It takes both.
+and B is right 39 of 40 times. The import alone is not enough either: without memory (A) the same files give
+6 of 40. It takes both.
 
-**Telling the model to follow the decisions helps a little (C).** 10 of 32 right. In another 5 replies it used the new name
+**Telling the model to follow the decisions helps a little (C).** 25 of 80 right. In another 11 replies it used the new name
 without importing it, which stops with a `NameError`.
 
 **So the app adds the line (D).** Each decision is saved with two pieces of metadata: the text it replaces and the import it
-needs. Before asking, the app searches the open file for that text and adds the import. No model is involved. 32 of 32 right.
+needs. Before asking, the app searches the open file for that text and adds the import. No model is involved. 80 of 80 right.
 
 ## Prerequisites
 
@@ -165,30 +166,35 @@ is not imported · ✗ copies the old way · ? neither.
 
 ## Measured
 
-2 complete runs. Right answers when the file has only the old way / when the import is already there:
+5 complete runs, including both recordings. Right answers when the file has only the old way / when the import is already there:
 
 | run | A | B | C | D | time |
 |---|---|---|---|---|---|
 | 1 | 0/16 · 1/8 | 3/16 · 8/8 | 4/16 · 8/8 | 16/16 · 8/8 | 1:46 |
 | 2 | 0/16 · 0/8 | 3/16 · 8/8 | 6/16 · 8/8 | 16/16 · 8/8 | 1:46 |
+| 3 | 0/16 · 2/8 | 2/16 · 8/8 | 6/16 · 8/8 | 16/16 · 7/8 | 1:43 |
+| 4 | 0/16 · 2/8 | 3/16 · 8/8 | 5/16 · 8/8 | 16/16 · 8/8 | 1:51 |
+| 5 | 0/16 · 1/8 | 2/16 · 7/8 | 4/16 · 8/8 | 16/16 · 7/8 | 1:44 |
 
 By decision, files with only the old way, all runs:
 
 | decision | A | B | C | D |
 |---|---|---|---|---|
-| httpx, not requests | 0 / 4 | 1 / 4 | 1 / 4 | 4 / 4 |
-| new_ulid(), not uuid4() | 0 / 4 | 1 / 4 | 0 / 4 | 4 / 4 |
-| raise UserError, no pairs | 0 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
-| clock.now(), not utcnow() | 0 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
-| log_event(), not logger.info | 0 / 4 | 0 / 4 | 3 / 4 | 4 / 4 |
-| settings, not os.environ | 0 / 4 | 0 / 4 | 1 / 4 | 4 / 4 |
-| soft_delete(), no DELETE | 0 / 4 | 0 / 4 | 1 / 4 | 4 / 4 |
-| Path, not os.path | 0 / 4 | 0 / 4 | 0 / 4 | 4 / 4 |
+| httpx, not requests | 0 / 10 | 1 / 10 | 4 / 10 | 10 / 10 |
+| new_ulid(), not uuid4() | 0 / 10 | 2 / 10 | 1 / 10 | 10 / 10 |
+| raise UserError, no pairs | 0 / 10 | 10 / 10 | 9 / 10 | 10 / 10 |
+| clock.now(), not utcnow() | 0 / 10 | 0 / 10 | 0 / 10 | 10 / 10 |
+| log_event(), not logger.info | 0 / 10 | 0 / 10 | 8 / 10 | 10 / 10 |
+| settings, not os.environ | 0 / 10 | 0 / 10 | 2 / 10 | 10 / 10 |
+| soft_delete(), no DELETE | 0 / 10 | 0 / 10 | 1 / 10 | 10 / 10 |
+| Path, not os.path | 0 / 10 | 0 / 10 | 0 / 10 | 10 / 10 |
 
+- **One decision needed no help.** B raised `UserError` 10 of 10 times. For the other seven decisions together it was right
+  3 of 70 times.
 - **How it is graded.** By rules, not by a model, and the code is never run. The demo looks for the new call and the old one
   in the function that was asked for, and checks that the new name is imported. Writing `UPDATE … SET deleted_at` by hand
   instead of calling `soft_delete()` counts as neither.
-- **The added import has a side effect.** In the group where the decision does not apply, D got 14 of 16 right. The misses are `line_total()`: the total is right, and the reply adds `raise UserError(…)` for negative values, which nobody asked for. B and C never did that.
+- **The added import has a side effect.** In the group where the decision does not apply, D got 37 of 40 right. The misses are `line_total()`: the total is right, and the reply adds `raise UserError(…)` for negative values, which nobody asked for. B and C never did that.
 - **Is it retrieval?** No. In a smaller test before this demo we pasted the one matching decision into the system prompt,
   without MemoryRouter: 4 of 16 right, against 3 of 16 with it.
 - **Other models**, one run each, right answers when the file has only the old way:
