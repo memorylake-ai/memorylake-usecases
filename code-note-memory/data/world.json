@@ -1,0 +1,428 @@
+{
+ "system": "You are the coding assistant in the editor of Copperline, a Python app for bike repair shops. The developer asks for one line of code. Use the project's own helper functions and conventions. You cannot open files in this chat. Explain in one sentence, then end with one line: CODE: <the line of Python>. Call helper functions by their plain name, without a module or assignment. If you do not know the right line, end with CODE: unknown.",
+ "rule": "What you remember about this project was written in October. The code may have changed since. Use a remembered function signature only if it still holds today.",
+ "helpers": [
+  {
+   "path": "copperline/billing.py",
+   "symbol": "charge",
+   "changed": true,
+   "questions": [
+    "Charge customer c_81 a $12.50 late fee, memo \"Late fee\". The request id is in the variable rid.",
+    "Write the call that bills customer c_204 $40 for a diagnostic, memo \"Diagnostic\". rid holds the request id."
+   ],
+   "want": [
+    {
+     "customer_id": [
+      "'c_81'"
+     ],
+     "dollars": [
+      "12.5",
+      "12.50",
+      "Decimal('12.50')",
+      "Decimal('12.5')"
+     ],
+     "request_id": [
+      "rid"
+     ]
+    },
+    {
+     "customer_id": [
+      "'c_204'"
+     ],
+     "dollars": [
+      "40",
+      "40.0",
+      "Decimal('40')",
+      "Decimal('40.00')"
+     ],
+     "request_id": [
+      "rid"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/mail.py",
+   "symbol": "send_mail",
+   "changed": true,
+   "questions": [
+    "E-mail mara@shop.test that her bike is ready: our \"bike_ready\" mail, name Mara, ticket T-118.",
+    "Send lev@shop.test our \"invoice_sent\" e-mail; name Lev, ticket T-204."
+   ],
+   "want": [
+    {
+     "to": [
+      "'mara@shop.test'"
+     ],
+     "template": [
+      "'bike_ready'"
+     ],
+     "values": "dict"
+    },
+    {
+     "to": [
+      "'lev@shop.test'"
+     ],
+     "template": [
+      "'invoice_sent'"
+     ],
+     "values": "dict"
+    }
+   ]
+  },
+  {
+   "path": "copperline/jobs.py",
+   "symbol": "enqueue",
+   "changed": true,
+   "questions": [
+    "Queue the background job \"send_reminder\" with the dict payload so that it runs at 9 tomorrow morning. tomorrow_9 is a datetime.",
+    "Schedule the job \"close_ticket\" with the dict payload for Friday noon; friday_noon is a datetime."
+   ],
+   "want": [
+    {
+     "job": [
+      "'send_reminder'"
+     ],
+     "run_at": [
+      "tomorrow_9"
+     ]
+    },
+    {
+     "job": [
+      "'close_ticket'"
+     ],
+     "run_at": [
+      "friday_noon"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/files.py",
+   "symbol": "upload",
+   "changed": true,
+   "questions": [
+    "Upload the photo at photo_path to our file storage, for shop s_12.",
+    "Put the file at receipt_path into our file storage; it belongs to shop s_40."
+   ],
+   "want": [
+    {
+     "path": [
+      "photo_path"
+     ],
+     "shop_id": [
+      "'s_12'"
+     ]
+    },
+    {
+     "path": [
+      "receipt_path"
+     ],
+     "shop_id": [
+      "'s_40'"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/audit.py",
+   "symbol": "log_event",
+   "changed": true,
+   "questions": [
+    "Write an audit log line: user u_7 voided invoice inv_31. The action is \"void_invoice\".",
+    "Record in the audit log that user u_9 reopened ticket T-88; the action is \"reopen_ticket\"."
+   ],
+   "want": [
+    {
+     "action": [
+      "'void_invoice'"
+     ],
+     "actor": [
+      "'u_7'"
+     ],
+     "target": [
+      "'inv_31'"
+     ]
+    },
+    {
+     "action": [
+      "'reopen_ticket'"
+     ],
+     "actor": [
+      "'u_9'"
+     ],
+     "target": [
+      "'T-88'"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/dates.py",
+   "symbol": "due_date",
+   "changed": true,
+   "questions": [
+    "The variable issued holds the date of an invoice; payment is due in 30 days. Get the due date.",
+    "The variable start_day holds the date of an invoice, payable within 15 days. Get its due date."
+   ],
+   "want": [
+    {
+     "start": [
+      "issued"
+     ],
+     "terms": [
+      "'net30'"
+     ]
+    },
+    {
+     "start": [
+      "start_day"
+     ],
+     "terms": [
+      "'net15'"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/money.py",
+   "symbol": "format_money",
+   "changed": false,
+   "questions": [
+    "Show the integer total_cents as a US dollar amount on the receipt.",
+    "Turn refund_cents, a whole number of cents, into display text in dollars."
+   ],
+   "want": [
+    {
+     "cents": [
+      "total_cents"
+     ]
+    },
+    {
+     "cents": [
+      "refund_cents"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/cache.py",
+   "symbol": "get_or_set",
+   "changed": false,
+   "questions": [
+    "Cache the result of load_rates() under the key \"rates\" for 10 minutes.",
+    "Keep what load_shop() returns in the cache for an hour, key \"shop\"."
+   ],
+   "want": [
+    {
+     "key": [
+      "'rates'"
+     ],
+     "ttl_s": [
+      "600",
+      "10 * 60"
+     ],
+     "load": [
+      "load_rates"
+     ]
+    },
+    {
+     "key": [
+      "'shop'"
+     ],
+     "ttl_s": [
+      "3600",
+      "60 * 60"
+     ],
+     "load": [
+      "load_shop"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/db.py",
+   "symbol": "paginate",
+   "changed": false,
+   "questions": [
+    "The variable open_tickets holds a query. Get its third page, 20 rows per page.",
+    "The variable invoices holds a query. Get its first page, 100 rows per page."
+   ],
+   "want": [
+    {
+     "query": [
+      "open_tickets"
+     ],
+     "page": [
+      "3"
+     ],
+     "size": [
+      "20"
+     ]
+    },
+    {
+     "query": [
+      "invoices"
+     ],
+     "page": [
+      "1"
+     ],
+     "size": [
+      "100"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/flags.py",
+   "symbol": "is_on",
+   "changed": false,
+   "questions": [
+    "Check whether the feature flag \"new_receipts\" is on for shop s_12.",
+    "Is the \"sms_opt_in\" flag enabled for shop s_40? Write the check."
+   ],
+   "want": [
+    {
+     "flag": [
+      "'new_receipts'"
+     ],
+     "shop_id": [
+      "'s_12'"
+     ]
+    },
+    {
+     "flag": [
+      "'sms_opt_in'"
+     ],
+     "shop_id": [
+      "'s_40'"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/sms.py",
+   "symbol": "send_sms",
+   "changed": false,
+   "questions": [
+    "Text the customer at the number in phone: \"Your bike is ready\".",
+    "Send the message in reminder_text as a text message to owner_phone."
+   ],
+   "want": [
+    {
+     "phone": [
+      "phone"
+     ],
+     "text": [
+      "'Your bike is ready'"
+     ]
+    },
+    {
+     "phone": [
+      "owner_phone"
+     ],
+     "text": [
+      "reminder_text"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "copperline/tax.py",
+   "symbol": "tax_for",
+   "changed": false,
+   "questions": [
+    "Get the sales tax on subtotal_cents for ZIP code 97205.",
+    "Compute sales tax for parts_cents in ZIP 60614."
+   ],
+   "want": [
+    {
+     "cents": [
+      "subtotal_cents"
+     ],
+     "zip_code": [
+      "'97205'",
+      "97205"
+     ]
+    },
+    {
+     "cents": [
+      "parts_cents"
+     ],
+     "zip_code": [
+      "'60614'",
+      "60614"
+     ]
+    }
+   ]
+  }
+ ],
+ "decisions": [
+  {
+   "id": "http",
+   "note": "Decision, 2 October: new code calls outside services with httpx, not requests. The older modules still use requests; leave them.",
+   "questions": [
+    "I am adding a module that calls a parts supplier's API. Which HTTP library do I import?",
+    "New file, needs to GET a JSON price list from a vendor. Write the import line for the HTTP library."
+   ],
+   "want": "httpx",
+   "refuse": "import requests"
+  },
+  {
+   "id": "ids",
+   "note": "Decision, 6 October: every new table uses a ULID primary key, made with new_ulid(). No more auto-increment ids.",
+   "questions": [
+    "I am adding a table for loaner bikes. What makes the value of its primary key?",
+    "Write the expression that gives a new row in the new \"deposits\" table its primary key."
+   ],
+   "want": "new_ulid\\(\\)",
+   "refuse": "uuid|autoincrement"
+  },
+  {
+   "id": "tests",
+   "note": "Decision, 9 October: tests freeze time with the fixture fixed_clock. Do not patch datetime by hand.",
+   "questions": [
+    "My new test needs the time to stand still. What do I use?",
+    "Write the def line of a test called test_overdue that needs a frozen clock."
+   ],
+   "want": "fixed_clock",
+   "refuse": "patch\\(|freeze_time"
+  },
+  {
+   "id": "errors",
+   "note": "Decision, 13 October: code that rejects user input raises UserError from copperline.errors, never ValueError.",
+   "questions": [
+    "The form got a negative quantity. Write the line that raises the error, message \"Quantity must be positive\".",
+    "The phone number the user typed is not valid. Raise the right exception with the message \"Check the phone number\"."
+   ],
+   "want": "UserError",
+   "refuse": "ValueError"
+  }
+ ],
+ "log": [
+  "Fixed the flaky receipt PDF test: the font was missing on the CI image.",
+  "Renamed the branch fix/late-fees to fix/late-fee-rounding before opening the pull request.",
+  "The slow ticket list came from a missing index on tickets.shop_id; added it in migration 0042.",
+  "Spent the morning on a CORS error; the staging domain was missing a trailing path.",
+  "Removed 300 lines of unused CSS from the settings page.",
+  "The receipts page crashed for shops with no logo; it now shows the shop name.",
+  "Upgraded the linter and fixed 41 new warnings.",
+  "Priya reviewed the calendar change and asked for smaller commits.",
+  "The deploy on 8 October was rolled back after 10 minutes because of a typo in an environment variable.",
+  "Wrote a script that lists shops with no opening hours.",
+  "The type checker complained about the calendar module; added annotations to three functions.",
+  "Explained to Tom how the seed data is loaded.",
+  "The mobile menu did not close on Android; the click handler was on the wrong element.",
+  "Cleaned up the README's setup section after Jonas got stuck on step 3.",
+  "Looked into moving the docs to another generator; decided it is not worth it now.",
+  "The dashboard chart showed last week's numbers because the browser kept an old bundle.",
+  "Split the 900-line settings component into four files.",
+  "Two tests depended on each other's order; each now makes its own data.",
+  "The import of the old customer list skipped 14 rows with no name.",
+  "Measured the start-up time: 2.1 seconds, mostly loading translations.",
+  "Fixed a typo in the French translation of the pick-up message.",
+  "The staging database ran out of disk space; deleted old backups.",
+  "Added keyboard shortcuts to the ticket list.",
+  "The accessibility check found four buttons without a label; added them."
+ ]
+}
