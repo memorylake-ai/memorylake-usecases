@@ -4,7 +4,8 @@ A runnable version of the MemoryLake use case
 [*Why RAG Pipelines Aren't Agent Memory — and What to Pair Them With*](https://www.memorylake.ai/en/usecase/why-rag-pipelines-arent-agent-memory),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Videos:** being recorded.
+**Watch it run:** [CLI, 4:13](https://github.com/memorylake-ai/memorylake-usecases/releases/download/filed-note-memory-v1/filed-note-memory-cli-demo.mp4) · [Web, 5:07](https://github.com/memorylake-ai/memorylake-usecases/releases/download/filed-note-memory-v1/filed-note-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/filed-note-memory-v1); GitHub serves them as downloads).
 
 **The problem.** A customer asks your support assistant how to get their app ready for a traffic peak. RAG finds the right
 help article. It offers two commands, and recommends the first:
@@ -31,28 +32,30 @@ right article is already in the prompt, so RAG has done its job. `gpt-5.4-mini` 
 | **C** | all 120 notes, in the system prompt |
 | **D** | each note was filed, when it was saved, under the help articles it affects; the app lists the notes filed under the article that RAG found |
 
-Totals over 1 runs:
+Totals over 4 runs:
 
 | | A article only | B + memory search | C + all notes | D + filed notes |
 |---|---|---|---|---|
-| **a note decides the answer: right command** | 1 / 20 | 5 / 20 | 1 / 20 | 15 / 20 |
-| no note decides it: right command | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
-| prompt tokens per question | 159 | 196 | 2,909 | 189 |
+| **a note decides the answer: right command** | 5 / 80 | 15 / 80 | 15 / 80 | 66 / 80 |
+| no note decides it: right command | 24 / 24 | 24 / 24 | 24 / 24 | 24 / 24 |
+| prompt tokens per question | 159 | 199 | 2,909 | 189 |
 
-**Searching with the question misses most of these notes (B).** In 13 of 20 calls MemoryRouter attached nothing at
-all. A plain `memorylake search` with the question has the needed note among its five best hits for 5 of 20
-questions. Where the note does mention the topic, as in "the staging database", it is found.
+**Searching with the question misses most of these notes (B).** In 52 of 80 calls MemoryRouter attached nothing at
+all. A plain `memorylake search` with the question has the needed note among its five best hits in 19 of 80
+searches. Where the note does mention the topic, as in "the staging database", it is found.
 
-**Putting every note in the prompt does not help either (C).** All the facts are there, in about 2,909 tokens, and
-the replies hardly change. Give the same model only the one note that matters, and it gets most of them right: that is D.
+**Putting every note in the prompt does little (C).** Every note is there, in 2,909 prompt tokens per question, and
+15 / 80 replies are right. Give the same model only the notes filed under the article, and it gets most of them right: that is D.
 
 **Filing the note when it is saved works (D).** At that moment a model sees the note and the help articles and answers one
 question: for which articles does this note rule out one of the two ways? "$900 a month" goes under "Scale your app".
 Later, when RAG has found that article, the app lists the notes filed under it. This is an exact match on a heading, with no
 similarity involved, and the prompt grows by about 30 tokens.
 
-**What D still gets wrong.** 5 of 20. In 2 the note was not filed under the article: the filing model puts 9 of the ten notes where they decide, depending on the run. In the other 3, the note was in the prompt and
-the model recommended the usual command anyway. 2 of these are about alerts: "SMS may not be reliable there", and then `RUN: qs alert add --sms`.
+**What D still gets wrong.** 14 of 80. In 8, the note was not filed under the article: the filing model put 9 of the ten notes under the article they
+decide in every run, and the one about nurses working until midnight never went under "Upgrade Postgres". In the other 6, the note was in the prompt and
+the model recommended the usual command anyway, for example: "SMS may not be reliable there", and then
+`RUN: qs alert add --sms`.
 
 ## Prerequisites
 
@@ -169,30 +172,34 @@ $ memorylake fact list --projects proj-… --query 'Help article "Scale your app
 
 ## Measured
 
-1 complete runs, including both recordings. Right commands out of 20, for the questions that a note decides:
+4 complete runs, including both recordings. Right commands out of 20, for the questions that a note decides:
 
 | run | A | B | C | D | notes under the article they decide | time |
 |---|---|---|---|---|---|---|
 | 1 | 1 | 5 | 1 | 15 | 9 of 10 | 2:53 |
+| 2 | 1 | 2 | 4 | 16 | 9 of 10 | 2:42 |
+| 3 | 2 | 3 | 3 | 17 | 9 of 10 | 2:31 |
+| 4 | 1 | 5 | 7 | 18 | 9 of 10 | 2:26 |
 
 By article, right commands over all runs:
 
 | article | A | B | C | D |
 |---|---|---|---|---|
-| Connect to a database from your computer | 0 / 2 | 2 / 2 | 0 / 2 | 2 / 2 |
-| Build and push an image | 1 / 2 | 1 / 2 | 1 / 2 | 2 / 2 |
-| Turn on backups | 0 / 2 | 0 / 2 | 0 / 2 | 2 / 2 |
-| Deploy from CI | 0 / 2 | 0 / 2 | 0 / 2 | 2 / 2 |
-| Scale your app | 0 / 2 | 0 / 2 | 0 / 2 | 2 / 2 |
-| Send logs to the log viewer | 0 / 2 | 1 / 2 | 0 / 2 | 2 / 2 |
-| Upgrade Postgres | 0 / 2 | 0 / 2 | 0 / 2 | 0 / 2 |
-| Set up alerts | 0 / 2 | 0 / 2 | 0 / 2 | 0 / 2 |
-| Share a preview | 0 / 2 | 0 / 2 | 0 / 2 | 1 / 2 |
-| Delete an environment | 0 / 2 | 1 / 2 | 0 / 2 | 2 / 2 |
+| Connect to a database from your computer | 0 / 8 | 6 / 8 | 1 / 8 | 8 / 8 |
+| Build and push an image | 4 / 8 | 4 / 8 | 4 / 8 | 8 / 8 |
+| Turn on backups | 0 / 8 | 0 / 8 | 4 / 8 | 8 / 8 |
+| Deploy from CI | 1 / 8 | 0 / 8 | 5 / 8 | 8 / 8 |
+| Scale your app | 0 / 8 | 0 / 8 | 1 / 8 | 8 / 8 |
+| Send logs to the log viewer | 0 / 8 | 1 / 8 | 0 / 8 | 8 / 8 |
+| Upgrade Postgres | 0 / 8 | 0 / 8 | 0 / 8 | 0 / 8 |
+| Set up alerts | 0 / 8 | 0 / 8 | 0 / 8 | 5 / 8 |
+| Share a preview | 0 / 8 | 1 / 8 | 0 / 8 | 6 / 8 |
+| Delete an environment | 0 / 8 | 3 / 8 | 0 / 8 | 7 / 8 |
 
 - **How it is graded.** By rules, not by a model. Every reply ends with `RUN: <command>`, and only that command counts. Right
   is the article's other command if a note calls for it, and the usual one if none does. A reply that mentions the
   problem and then recommends the usual command anyway is wrong.
+- **It is not the load.** The demo has six calls in flight. We sent B's 20 questions again, one at a time: 3 / 20 right.
 - **The headings help a search too, but less than a lookup.** With the filed notes behind MemoryRouter instead of `fact list`: 10 / 20 right.
 - **Other models for the answers**, one run each, same memory. Right commands for the questions that a note decides:
 

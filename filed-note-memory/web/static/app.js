@@ -69,7 +69,7 @@
   const text = (s) => esc(String(s || "").replace(/\*\*/g, "")).replace(/\n+/g, "<br>");
 
   const code = (s) => text(s).replace(/`([^`]+)`/g, "<code>$1</code>");
-  const mark = (r) => `<span class="mark ${r.ok ? "ok" : "bad"}">${r.ok ? "✓" : "✗"} ${esc(r.cmd || "no command")}</span>`;
+  const mark = (r) => `<span class="mark ${r.ok ? "ok" : "bad"}">${r.ok ? "✓" : "✗"} ${(r.cmd || "no command").split(" ").map((w) => `<span style="white-space:nowrap">${esc(w)}</span>`).join(" ")}</span>`;
   const art = (id) => S.data.articles.find((a) => a.id === id);
 
   function notes() {
@@ -97,7 +97,7 @@
     const ex = ["scale", "logs"].map(art).filter((a) => S.answers[a.id]);
     const say = (a, arm) => { const r = S.answers[a.id].find((x) => x.arm === arm); return r ? `<div class="msg bot ${r.ok ? "" : "wrong"}" style="max-width:none"><span class="who">${esc(letter(arm))} ${mark(r)}</span>${code(r.reply)}</div>` : ""; };
     return `<h1>26 questions, four setups</h1><p class="lead">Two wordings per help article. Every setup gets the right article. The command on the reply's last line is graded: the article's other way if a note calls for it, the usual way if none does.</p>
-      <div class="card"><table class="lint"><thead><tr><th>help article, and the note that decides</th>${ARM_KEYS.map((a) => `<th>${esc(S.data.arms[a].short)}</th>`).join("")}</tr></thead><tbody>
+      <div class="card"><table class="lint answers"><thead><tr><th>help article, and the note that decides</th>${ARM_KEYS.map((a) => `<th>${esc(S.data.arms[a].short)}</th>`).join("")}</tr></thead><tbody>
       ${list.map((a) => `<tr><td style="white-space:normal;min-width:210px"><b>${esc(a.title)}</b><br><span class="muted small">${esc(a.note || "no note changes this answer")}</span></td>${ARM_KEYS.map((k) => `<td style="white-space:normal">${cell(a, k)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <h3>Word for word</h3><div class="cols">${ex.map((a) => `<div class="card chat"><div class="msg user" style="max-width:none"><span class="who">Rosa asks</span>${esc(a.questions[0])}</div>${say(a, "memory")}${say(a, "filed")}</div>`).join("")}</div>`;
   }

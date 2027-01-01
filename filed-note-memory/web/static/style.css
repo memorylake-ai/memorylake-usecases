@@ -273,3 +273,8 @@ table.lint td .mark { white-space: nowrap; }
 
 /* ruled-out-memory: twelve steps have to fit above the terminal drawer */
 .steps { gap: 1px; } .step { padding: 5px 10px; } .step .n { width: 22px; height: 22px; } .step:not(.active) .t small { display: none; } .step.tool { margin-top: 4px; padding-top: 6px; }
+
+/* filed-note-memory: five columns have to fit */
+table.lint.answers { table-layout: fixed; } table.lint.answers th:first-child { width: 30%; }
+table.lint.answers th, table.lint.answers td { white-space: normal; }
+table.lint.answers td .mark { white-space: normal; border-radius: 9px; }
