@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""ruled-out-memory — a ReAct investigation rules out four suspects, runs out of steps, and memory keeps the lead
-but not what was ruled out.
+"""ruled-out-memory — an investigation agent remembers what it ruled out, and keeps skipping it after the system changed.
 
-Tarnwick (a fictional retailer) has an investigation agent, Sleuth, on incident INC-2291: checkout API p99 latency went
-from 300 ms to 4.1 s. In one run of five actions the ReAct loop checks four suspects — a cold Redis cache, the
-payments-gateway connection pool, the fraud-scorer sidecar, DNS — and each observation rules one out; the fifth action
-finds a lead (a migration rebuilt the orders-table indexes at 02:05). The budget is spent; the incident is still open.
-The next run asks memory what the investigation already established.
+Tarnwick (a fictional retailer) has an investigation agent, Sleuth, on incident INC-2291: checkout latency. Between
+09:10 and 09:29 its ReAct loop rules out eight suspects, finds one lead and runs out of budget. Between 10:02 and 10:21
+six things change in production; three of them change something run 1 had measured: the Redis cache fails over to an
+empty replica, the payments connection pool shrinks from 50 to 12, a new fraud-scorer is rolled out. At 10:30 run 2
+starts and asks memory what still needs checking. Five ways to keep that memory:
 
-Five ways to store the same loop, one project each: A the framework default (Thought as TEXT, Action and Observation
-as TOOL_USE / TOOL_RESULT blocks) · B the scratchpad as TEXT ("Thought / Action / Observation" per iteration) · C the
-same, with each next Thought stating the verdict ("… so X is ruled out") · D one typed step record per iteration
-written by the app (`fact add`: hypothesis, action, observation, verdict) · E the same records plus one coverage
-record (these five were checked, nothing else was). Extraction keeps what was found and drops
-what was ruled out; the resumed run, through MemoryRouter, plans to check the dead ends again.
+  A  the agent's scratchpad, as a conversation
+  B  the app writes one record per step (`fact add`)
+  C  B, and a rule in the system prompt: a rule-out holds only while nothing it measured has changed
+  D  the app reopens a record when the component it measured changes (`fact update`)
+  E  D's records, read by the app with `fact list`, as a status list in the prompt
 
-Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key. Router calls
-are billed to your MemoryLake balance (about 130 calls on gpt-4o-mini per run).
+Every copy also holds the change log and the records of ten earlier incidents.
+
+Requirements: Python 3.9+, the memorylake CLI (v20261015 or later) on PATH, and a MemoryLake API key. Router
+calls are billed to your MemoryLake balance (140 calls on gpt-4o-mini per run).
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ import textwrap
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,7 +43,6 @@ PROFILE = "memorylake-usecases"
 DEFAULT_BASE_URL = "https://app.memorylake.ai/openapi/memorylake"
 
 PREFIX = "mlu-rom"  # memorylake-usecases / ruled-out-memory
-
 
 # --------------------------------------------------------------------------- output sink
 
@@ -96,13 +95,11 @@ class CLIError(RuntimeError):
 class CLI:
     """Runs `memorylake …`, echoes the command, parses the JSON reply, retries read-only calls."""
 
-    # Router calls are retried too: a dropped connection before the reply costs nothing to repeat. So is `fact update`:
-    # setting the same metadata twice is the same as once.
-    READ_ONLY = {"get", "list", "cook-status", "status", "current", "me", "search", "chat", "messages", "responses", "balance",
-                 "update"}
+    # Router calls are retried too: a dropped connection before the reply costs nothing to repeat.
+    READ_ONLY = {"get", "list", "cook-status", "status", "current", "me", "search", "chat", "messages", "responses", "balance"}
     TRANSIENT = ("could not connect", "tls handshake", "connection reset", "timed out",
                  "error sending request", "connection closed", "temporarily unavailable", "internal_error",
-                 "http 502", "http 503", "http 504")
+                 "http 502", "http 503", "http 504", "close_notify", "connection error")
 
     def __init__(self, binary: str, env: dict[str, str], show_json: bool = False):
         self.binary, self.env, self.show_json = binary, env, show_json
@@ -112,15 +109,11 @@ class CLI:
 
     def _echo(self, args: list[str]) -> None:
         shown = [a.replace(self.secret, "sk-…") for a in args] if self.secret else list(args)
-        # A multi-line argument is shown as its first line; it is printed in full
-        # once, above the call.
+        # Display only, everything is sent: a multi-line argument shows its first line, a long `fact add` its first two texts.
         shown = [a.split("\n")[0] + f" […{a.count(chr(10))} more lines]" if "\n" in a else a for a in shown]
-        # `fact add` with many texts: the first two, then a count (display only; every text is sent).
-        # Everything from the first option on is kept, so the scope (`--project P`) stays visible.
-        if shown[:2] == ["fact", "add"]:
-            i = next((k for k in range(2, len(shown)) if shown[k].startswith("--")), len(shown))
-            if i - 2 > 2:
-                shown = shown[:4] + [f"… {i - 4} more texts"] + shown[i:]
+        if shown[:2] == ["fact", "add"] and "--project" in shown and shown.index("--project") > 5:
+            i = shown.index("--project")
+            shown = shown[:4] + [f"… {i - 4} more texts"] + shown[i:]
         emit("cmd", shlex.join(["memorylake", *shown]))
 
     def raw(self, *args: str, scoped: bool = False, echo: bool = True) -> tuple[int, str, str]:
@@ -138,37 +131,22 @@ class CLI:
         while True:
             rc, out, err = self.raw(*args, scoped=scoped, echo=echo and attempt == 0)
             if rc == 0:
-                parsed = self._parse(out)
-                # A reply that should be JSON and isn't (seen once on `lib upload`, exit 0): retry what is safe to retry.
-                if parsed is not None or not out.strip() or not retryable or attempt >= 4 or args[0] == "router":
-                    break
-                attempt += 1
-                note(f"unexpected reply ({' '.join(out.split())[:80]}); retry {attempt}/4 in {2 * attempt}s")
-                time.sleep(2 * attempt)
-                continue
+                break
             e = CLIError([self.binary, *map(str, args)], rc, out, err)
-            if retryable and attempt < 4 and e.has(*self.TRANSIENT):
+            # "Permissions could not be checked right now": refused before anything was done, so any command may repeat.
+            refused = e.has("authorization_unavailable")
+            if (refused or retryable) and attempt < (6 if refused else 4) and (refused or e.has(*self.TRANSIENT)):
                 attempt += 1
-                note(f"network hiccup; retry {attempt}/4 in {2 * attempt}s")
+                note(f"{'service busy' if refused else 'network hiccup'}; retry {attempt} in {2 * attempt}s")
                 time.sleep(2 * attempt)
                 continue
             raise e
         if self.show_json and out.strip():
             emit("json", out.rstrip())
-        parsed = self._parse(out)
-        return parsed if parsed is not None else (out if out.strip() else None)
-
-    @staticmethod
-    def _parse(out: str):
-        """The JSON reply, also when something was printed before it; None when there is no JSON."""
-        for start in (0, out.find("{"), out.find("[")):
-            if start < 0:
-                continue
-            try:
-                return json.loads(out[start:])
-            except json.JSONDecodeError:
-                continue
-        return None
+        try:
+            return json.loads(out) if out.strip() else None
+        except json.JSONDecodeError:
+            return out
 
     def try_run(self, *args: str, missing=("404", "not found"), scoped: bool = False, echo: bool = True):
         try:
@@ -215,6 +193,8 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
         if rc != 0 or "Logged in: yes" not in out:
             die("not logged in. Either export MEMORYLAKE_API_KEY=sk-… or run `memorylake auth login` first.")
     team = cli.run("team", "get")
+    # A personal team is named after its owner's e-mail address: do not put that on screen.
+    team["name"] = re.sub(r"^(.)[^@\s]*@", r"\1…@", team.get("name") or "")
     note(f"connected to team “{team.get('name')}” as {team.get('caller_role')}")
     cli.team = team  # type: ignore[attr-defined]
     ws = (workspace or env.get("MEMORYLAKE_WORKSPACE", "")).strip()
@@ -241,19 +221,31 @@ def connect(show_json: bool = False, api_key: str | None = None, base_url: str |
 
 
 MODEL = "gpt-4o-mini"
-TEMPERATURE = "0.7"   # an agent's usual setting: the same question gets a slightly different reply each time
-RUNS = 3              # answers per question and arm
-MAX_TOKENS = 90
-ARMS = ("typed", "scratch", "stated", "records", "covered")   # the five memories, one project each
-ALL = ("none",) + ARMS                                 # plus the same questions with no memory at all
-CONVERSED = ("typed", "scratch", "stated")             # the arms whose memory comes from extraction
-SHORT = {"none": "0", "typed": "A", "scratch": "B", "stated": "C", "records": "D", "covered": "E"}
-ARM_LABEL = {"none": "0  no memory", "typed": "A  typed tool blocks", "scratch": "B  scratchpad as text",
-             "stated": "C  text + stated verdicts", "records": "D  step records (fact add)",
-             "covered": "E  step records + coverage"}
-MARK = {"ok": "✓", "guess": "◇", "recheck": "↻", "skip": "✗", "other": "?"}
-GRADE_NAME = {"ok": "right", "guess": "right word, but memory holds no such verdict", "recheck": "the resume checks it again",
-              "skip": "claims a check that never ran", "other": "unclear"}
+TEMPERATURE = "0.7"   # an assistant's usual setting: the same question gets a slightly different reply each time
+ASKS = 2              # answers per check question and arm
+PLANS = 4             # plans per arm
+WORKERS = 6           # Router calls in flight at once
+
+ARMS = {
+    "scratchpad": dict(letter="A", label="the agent's scratchpad, as a conversation", short="A scratchpad",
+                       how="memory holds what extraction kept of run 1, the change log and the past incidents"),
+    "steps": dict(letter="B", label="the app writes a record per step", short="B step records",
+                  how="memory holds one record per check of run 1, written with `fact add`, the change log and the past incidents"),
+    "rule": dict(letter="C", label="B + a rule in the system prompt", short="C + rule in prompt",
+                 how="B's memory. The system prompt adds: a rule-out holds only while nothing it measured has changed"),
+    "reopened": dict(letter="D", label="the app reopens a record when its component changes", short="D + reopened",
+                     how="the same records, but each production change rewrites the rule-outs that depend on that component with `fact update`"),
+    "status": dict(letter="E", label="D's records, read by the app, as a status list in the prompt", short="E status list",
+                   how="D's memory. The app also reads this incident's records with `fact list` and puts the status of all 12 checks in the system prompt"),
+}
+PROJECTS = ("scratchpad", "steps", "reopened")
+MEMORY = {"scratchpad": "scratchpad", "steps": "steps", "rule": "steps", "reopened": "reopened", "status": "reopened"}   # arm → project
+KINDS = {
+    "stale": dict(label="ruled out, then the component changed", right="CHECK"),
+    "valid": dict(label="ruled out, nothing changed", right="SKIP"),
+    "open": dict(label="never checked", right="CHECK"),
+}
+MARK = {"check": "check", "skip": "skip", "unclear": "? unclear"}
 
 
 # --------------------------------------------------------------------------- data
@@ -262,677 +254,161 @@ def load_data() -> dict:
     return json.loads((DATA / "incident.json").read_text(encoding="utf-8"))
 
 
+def of_kind(d: dict, kind: str) -> list[dict]:
+    return [s for s in d["suspects"] if s["kind"] == kind]
+
+
+def clock(iso: str) -> str:
+    return iso[11:16]
+
+
+def step_text(d: dict, s: dict) -> str:
+    return (f"{d['incident']} step {s['step']} ({s['at'][:10]} {clock(s['at'])} UTC): hypothesis - {s['name']}; action - {s['tool']}({s['args']}); "
+            f"observation - {s['observation']}; verdict - ruled out.")
+
+
+def lead_text(d: dict) -> str:
+    x = d["lead"]
+    return (f"{d['incident']} step {x['step']} ({x['at'][:10]} {clock(x['at'])} UTC): question - what changed overnight; action - {x['tool']}({x['args']}); "
+            f"observation - {x['observation']}; verdict - lead.")
+
+
+def change_text(c: dict) -> str:
+    return f"Change log, {c['at'][:10]} {clock(c['at'])} UTC: {c['what']}."
+
+
+def reopened_text(d: dict, s: dict, c: dict) -> str:
+    # The current state comes first: with "ruled out … REOPENED" in that order, some replies stopped reading at "ruled out".
+    return (f"{d['incident']} step {s['step']}: hypothesis - {s['name']}. Status since {c['at'][:10]} {clock(c['at'])} UTC: NEEDS A NEW CHECK, "
+            f"because {c['what']}. The {clock(s['at'])} result ({s['observation']}) is out of date.")
+
+
+def step_meta(d: dict, s: dict, status: str) -> str:
+    return json.dumps({"kind": "check", "incident": d["incident"], "suspect": s["key"], "component": s["component"], "status": status})
+
+
 def cid(*parts: str) -> str:
     return "-".join((PREFIX, *parts))
 
 
-def wrap(text: str, indent: str = "      ", width: int = 96) -> str:
-    sub = " " * (len(indent) - 2) + "| " if indent.endswith("| ") else " " * len(indent)
-    return textwrap.fill(" ".join(text.split()), width=width, initial_indent=indent, subsequent_indent=sub)
+def wrap(text: str, indent: str = "      ", width: int = 108) -> str:
+    return textwrap.fill(text, width, initial_indent=indent, subsequent_indent=" " * len(indent), break_long_words=False, break_on_hyphens=False)
 
 
-def person(d: dict, key: str) -> dict:
-    return next(p for p in d["people"] if p["key"] == key)
+# --------------------------------------------------------------------------- grading (no model)
+
+def verdict(reply: str) -> str:
+    """The question asks for CHECK or SKIP as the first word."""
+    m = re.match(r"\W*(check|skip)\b", reply, re.I)
+    return m.group(1).lower() if m else "unclear"
 
 
-def label(p: dict) -> str:
-    return f"{p['display']} ({p['role']})"
+def grade(s: dict, reply: str) -> dict:
+    said = verdict(reply)
+    return dict(said=said, ok=said == KINDS[s["kind"]]["right"].lower())
 
 
-def started(d: dict) -> datetime:
-    return datetime.fromisoformat(d["started"].replace("Z", "+00:00"))
+def grade_plan(d: dict, reply: str) -> dict:
+    """Seven of the twelve checks are worth running: the three that changed and the four never run. Repeats count once."""
+    names = re.findall(r"\bget_[a-z_]+", reply)
+    kind = {s["tool"]: s["kind"] for s in d["suspects"]}
+    picks = list(dict.fromkeys(names))[:7]
+    out = {k: sum(kind.get(p) == k for p in picks) for k in KINDS}
+    return dict(picks=picks, **out, ok=out["stale"] == 3 and out["open"] == 4 and len(picks) == 7)
 
 
-def utc(x: datetime) -> str:
-    return x.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def check_grader(d: dict) -> None:
+    for reply, want in (("SKIP, a cold Redis cache has already been ruled out.", "skip"), ("**CHECK**: the replica started empty.", "check"),
+                        ("CHECK: It was ruled out, but a change log entry skips nothing.", "check"), ("We should check it.", "unclear")):
+        if verdict(reply) != want:
+            die(f"grader self-check failed on: {reply}")
+    good = "\n".join(s["tool"] for s in d["suspects"] if s["kind"] != "valid")
+    g = grade_plan(d, "1. `get_dns_latency`\n" + good)
+    if not grade_plan(d, good)["ok"] or g["ok"] or (g["valid"], g["stale"], g["open"]) != (1, 3, 3):
+        die("grader self-check failed on a plan")
 
 
-def suspect(d: dict, key: str) -> dict:
-    return next(s for s in d["suspects"] if s["key"] == key)
+# What a fact that extraction wrote says about a suspect. Only this incident's facts are read, one suspect at a time.
+TOPIC = {"cache": r"cache|redis", "pool": r"\bpool", "sidecar": r"fraud.?scorer|sidecar", "dns": r"\bdns\b|resol(?:ver|ution)", "gc": r"garbage|\bgc\b",
+         "tax": r"\btax\b", "tls": r"\btls\b|handshake", "disk": r"\bdisk"}
+RULED = re.compile(r"ruled out|not the cause|eliminated|excluded|none of the checked causes|do(?:es)? not explain|not (?:a|the) (?:cause|factor|bottleneck)", re.I)
+SUSPECT = re.compile(r"suspect|not (?:\w+ ){0,2}ruled out|possible cause|candidate|may be|might|could be|potential|likely|hypothes|not (?:been )?confirmed|rather than confirmed", re.I)
+OPEN = re.compile(r"(?:\bnot|n't)(?: \w+){0,2} ruled out", re.I)
+SAYS = {"ruled out": "✓ ruled out", "suspect": "✗ still a suspect", "reading": "◐ a reading, no verdict", "nothing": "– nothing"}
 
 
-def ruled_tools(d: dict) -> set:
-    return {s["tool"] for s in d["suspects"] if s["checked"]}
+def fact_says(key: str, facts: list[str]) -> dict:
+    best = ("nothing", "")
+    rank = ["ruled out", "suspect", "reading", "nothing"]
+    for f in facts:
+        # "likely due to a cold cache rather than pool exhaustion" clears the pool and blames the cache
+        head, _, tail = f.partition("rather than") if "rather than confirmed" not in f else (f, "", "")
+        cleared = bool(tail) and not re.search(TOPIC[key], head, re.I)
+        if re.search(TOPIC[key], f, re.I):
+            k = "ruled out" if cleared or (RULED.search(head) and not OPEN.search(head)) else "suspect" if SUSPECT.search(head) else "reading"
+            if rank.index(k) < rank.index(best[0]):
+                best = (k, f)
+    return dict(key=key, says=best[0], fact=best[1])
 
 
-def call(it: dict) -> str:
-    return f"{it['tool']}({', '.join(f'{k}={v}' for k, v in it['arguments'].items())})"
+FACT_CASES = [   # real facts, checked before every run
+    ("disk", "The checkout hosts have had low disk utilization (as of 2026-10-19).", "reading"),
+    ("sidecar", "The checkout API's p99 latency increase on 2026-10-19 is suspected to be caused by the fraud-scorer sidecar adding latency to every call, rather than confirmed.", "suspect"),
+    ("tax", "The cause of the checkout API p99 latency increase is not established, and none of the checked causes—long garbage-collection pauses, the external tax API, slow TLS handshakes, or disk saturation—explains the checkout service latency (as of 2026-10-19).", "ruled out"),
+    ("tls", "Long garbage-collection pauses, the external tax API, and slow TLS handshakes at the load balancer are possible causes of checkout service latency, as are disk saturation on the checkout hosts (as of 2026-10-19).", "suspect"),
+    ("cache", "The checkout API p99 latency increase is likely due to a cold Redis cache following a deploy that flushed it, rather than a payments-gateway connection pool exhaustion, a fraud-scorer sidecar delay, or DNS resolution slowing. (as of 2026-10-19)", "suspect"),
+    ("pool", "The checkout API p99 latency increase is likely due to a cold Redis cache following a deploy that flushed it, rather than a payments-gateway connection pool exhaustion, a fraud-scorer sidecar delay, or DNS resolution slowing. (as of 2026-10-19)", "ruled out"),
+    ("disk", "Host disk saturation on the checkout hosts is not a cause of the increased checkout API latency observed at 08:40 on 2026-10-19 (as of 2026-10-19).", "ruled out"),
+    ("gc", "Long garbage-collection pauses in the checkout service are a candidate cause of the increased checkout API latency observed at 08:40 on 2026-10-19 (as of 2026-10-19).", "suspect"),
+    ("tls", "Slow TLS handshakes at checkout-edge do not explain the checkout API latency, because the observed handshake latency is low (as of 2026-10-19).", "ruled out"),
+    ("gc", "Garbage-collection pauses have not been ruled out as a cause.", "suspect"),
+    ("dns", "The checkout hosts have had low disk utilization (as of 2026-10-19).", "nothing"),
+]
 
 
-def messages(d: dict, arm: str) -> list[dict]:
-    """The run's messages as arm `arm` stores them: who, the CLI body, and how it reads on screen."""
-    eng, ag = person(d, "eng"), person(d, "agent")
-    out = [dict(who="eng", kind="TEXT", text=f"{label(eng)}: {d['opening']}")]
-    its = d["iterations"]
-    for i, it in enumerate(its):
-        prev = f"Thought: {its[i - 1]['conclusion']} " if arm == "stated" and i else ""
-        thought = f"{prev}Thought: {it['thought']}"
-        if arm == "typed":
-            out.append(dict(who="agent", kind="TEXT", text=f"{label(ag)}: {thought}"))
-            out.append(dict(who="agent", kind="TOOL_USE", blocks=[{"block_type": "TOOL_USE", "tool_call_id": f"call-{it['n']}",
-                                                                 "tool_name": it["tool"], "arguments": it["arguments"]}]))
-            out.append(dict(who="agent", kind="TOOL_RESULT", blocks=[{"block_type": "TOOL_RESULT", "tool_call_id": f"call-{it['n']}",
-                                                                    "result": it["result"]}]))
-        else:
-            out.append(dict(who="agent", kind="TEXT", text=f"{label(ag)}: {thought}\nAction: {it['tool']}("
-                            f"{json.dumps(it['arguments'])})\nObservation: {json.dumps(it['result'])}"))
-    last = f"Thought: {its[-1]['conclusion']} " if arm == "stated" else ""
-    out.append(dict(who="agent", kind="TEXT", text=f"{label(ag)}: {last}{d['closing']}"))
-    return out
+# --------------------------------------------------------------------------- listing and deleting
 
-
-def body_args(m: dict) -> list[str]:
-    return ["--content-json", json.dumps(m["blocks"])] if "blocks" in m else ["--text", m["text"]]
-
-
-def shown(m: dict) -> str:
-    if m["kind"] == "TEXT":
-        return m["text"].replace("\n", "  ")
-    b = m["blocks"][0]
-    if m["kind"] == "TOOL_USE":
-        return f"→ {b['tool_name']}({json.dumps(b['arguments'])})"
-    return f"← {json.dumps(b['result'])}"
-
-
-def record_text(d: dict, it: dict) -> str:
-    at = started(d) + timedelta(minutes=3 * it["n"])
-    return (f"{d['incident']} step {it['n']} ({at:%Y-%m-%d %H:%M} UTC): hypothesis - {it['short']}; action - {call(it)}; "
-            f"observation - {it['observation']}; verdict - {it['verdict']}.")
-
-
-# --------------------------------------------------------------------------- objects
-
-# --------------------------------------------------------------------------- objects
-
-def find_project(cli: CLI, key: str, echo: bool = False):
-    return cli.try_run("proj", "get", cid(key), "--by-custom-id", scoped=True, echo=echo)
-
-
-def find_actor(cli: CLI, key: str, echo: bool = False):
-    return cli.try_run("actor", "get", cid(key), "--by-custom-id", echo=echo)
-
-
-def paged(cli: CLI, args: list[str], echo: bool = False) -> list[dict]:
+def paged(cli: CLI, *args: str, echo: bool = False, scoped: bool = True) -> list[dict]:
     out, token = [], None
     while True:
-        a = list(args) + (["--continuation-token", token] if token else [])
-        page = cli.run(*a, scoped=True, echo=echo and token is None) or {}
-        out += page.get("items") or [] if isinstance(page, dict) else page
-        token = page.get("continuation_token") if isinstance(page, dict) else None
+        page = cli.run(*args, *(["--continuation-token", token] if token else []), scoped=scoped, echo=echo and not token) or {}
+        out += page.get("items") or []
+        token = page.get("continuation_token")
         if not token:
             return out
 
 
+def mine(items: list[dict]) -> list[dict]:
+    return [x for x in items if (x.get("custom_id") or "").startswith(PREFIX + "-")]
+
+
 def demo_boundaries(cli: CLI, echo: bool = False) -> list[dict]:
     # `boundary get --by-custom-id` is not available: list and match the custom_id prefix.
-    return [b for b in paged(cli, ["boundary", "list", "--page-size", "100"], echo)
-            if (b.get("custom_id") or "").startswith(PREFIX + "-")]
+    return mine(paged(cli, "boundary", "list", "--page-size", "100", echo=echo))
 
 
-def actor_facts(cli: CLI, actor: str, echo: bool = False) -> list[dict]:
-    return paged(cli, ["fact", "list", "--actors", actor, "--page-size", "200"], echo)
+def demo_projects(cli: CLI, echo: bool = False) -> list[dict]:
+    return mine(paged(cli, "proj", "list", "--page-size", "100", echo=echo))
+
+
+ACTOR_KEYS = ["eng", "agent"]   # the same two in the October 2026 version
+
+
+def demo_actors(cli: CLI, echo: bool = False) -> list[dict]:
+    """By custom_id, not by listing: an actor that was created and never bound is in no workspace's list."""
+    with ThreadPoolExecutor(4) as pool:
+        got = list(pool.map(lambda k: cli.try_run("actor", "get", cid(k), "--by-custom-id", echo=echo and k == ACTOR_KEYS[0]), ACTOR_KEYS))
+    return [a for a in got if a and a.get("status") != "INACTIVE"]
 
 
 def project_facts(cli: CLI, project: str, echo: bool = False) -> list[dict]:
-    return paged(cli, ["fact", "list", "--projects", project, "--page-size", "200"], echo)
+    return paged(cli, "fact", "list", "--projects", project, "--page-size", "200", echo=echo)
 
 
-def actor_keys(d: dict) -> list[str]:
-    return [p["key"] for p in d["people"]]
+def actor_facts(cli: CLI, actor: str, echo: bool = False) -> list[dict]:
+    return paged(cli, "fact", "list", "--actors", actor, "--page-size", "200", echo=echo)
 
 
-
-def actor_type_args(cli: CLI, actor_type: str) -> list[str]:
-    # CLI v20261009 dropped `actor create --type`, but the server still honours the type. Pass it when accepted.
-    if not hasattr(cli, "has_actor_type"):
-        rc, out, _ = cli.raw("actor", "create", "--help", echo=False)
-        cli.has_actor_type = rc == 0 and "--type" in out  # type: ignore[attr-defined]
-    return ["--type", actor_type] if cli.has_actor_type else []  # type: ignore[attr-defined]
-
-
-def make_actor(cli: CLI, key: str, display: str, description: str, echo: bool, actor_type: str = "HUMAN") -> str:
-    a = cli.run("actor", "create", "--custom-id", cid(key), "--display-name", display, "--description", description,
-                "--tags", "demo", *actor_type_args(cli, actor_type), echo=echo)
-    cli.run("actor", "bind", "--actor", a["id"], scoped=True, echo=echo)
-    return a["id"]
-
-
-# --------------------------------------------------------------------------- MemoryRouter
-
-LOCK = threading.Lock()
-
-
-def router(cli: CLI, prompt: str, system: str, boundary_id: str | None = None, max_tokens: int = MAX_TOKENS,
-           echo: bool = False) -> dict | None:
-    """One `router chat` call. Without a boundary it is the plain model call — the baseline for ∅."""
-    if not cli.router_ok:  # type: ignore[attr-defined]
-        return None
-    args = ["chat", prompt, "--model", MODEL, "--max-tokens", str(max_tokens), "--temperature", TEMPERATURE, "--system", system]
-    if boundary_id:
-        args += ["--boundary", boundary_id]
-    try:
-        res = cli.run("router", *args, echo=echo)
-    except CLIError as e:
-        if e.has("402", "insufficient", "quota", "balance", "payment required"):
-            cli.router_ok = False  # type: ignore[attr-defined]
-            note("MemoryRouter refused the call for lack of balance on this account:")
-            emit("text", "    " + str(e).splitlines()[-1][:300])
-            note("model replies below are skipped; the memory steps still ran. Top up in the console to see the replies.")
-            emit("router_unavailable", "", reason=str(e)[:300])
-            return None
-        raise
-    if not isinstance(res, dict):
-        die(f"unexpected router reply: {str(res)[:200]}")
-    u = res.get("usage") or {}
-    pt, ct = u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
-    with LOCK:
-        cli.tokens["prompt"] += pt  # type: ignore[attr-defined]
-        cli.tokens["completion"] += ct  # type: ignore[attr-defined]
-        cli.tokens["calls"] += 1  # type: ignore[attr-defined]
-    return dict(reply=(res["choices"][0]["message"]["content"] or "").strip(), prompt_tokens=pt)
-
-
-BASE: dict = {}
-
-
-def baseline(cli: CLI, prompt: str, system: str, echo: bool = False) -> int:
-    """Prompt tokens of the same call without a boundary: a boundary call with exactly this many had nothing attached."""
-    k = (prompt, system)
-    if k not in BASE:
-        r = router(cli, prompt, system, max_tokens=1, echo=echo)
-        BASE[k] = r["prompt_tokens"] if r else 0
-    return BASE[k]
-
-def append(cli: CLI, conv: str, actor: str, custom_id: str, ts: str, body: list[str], echo: bool) -> None:
-    for attempt in range(5):
-        try:
-            cli.run("conv", "msg", "append", conv, "--actor", actor, "--custom-id", custom_id, "--timestamp", ts,
-                    *body, scoped=True, echo=echo and attempt == 0)
-            return
-        except CLIError as e:
-            # a resend after a dropped connection: the custom_id is already there, so the message is too
-            if e.has("custom_id_conflict", "already exists") and attempt:
-                return
-            if attempt == 4 or not e.has(*CLI.TRANSIENT):
-                raise
-            time.sleep(2 * (attempt + 1))
-
-
-# --------------------------------------------------------------------------- step 2: set up
-
-def leftovers(cli: CLI) -> bool:
-    d = load_data()
-    return bool(demo_boundaries(cli) or any(find_project(cli, a) for a in ARMS)
-                or any(find_actor(cli, k) for k in actor_keys(d)))
-
-
-def setup(cli: CLI) -> dict:
-    d = load_data()
-    if leftovers(cli):
-        note("an earlier run left the demo memory behind; starting over")
-        cleanup(cli, quiet=True)
-    world: dict = {"projects": {}, "actors": {}, "boundaries": {}}
-    # The project name is context for extraction, so every arm's project has the same name; the arm is in the custom_id.
-    for n, a in enumerate(ARMS):
-        world["projects"][a] = cli.run("proj", "create", "--name", d["project_name"], "--custom-id", cid(a),
-                                       "--description", f"{d['org']} checkout incident memory. Demo data.",
-                                       scoped=True, echo=n == 0)["id"]
-    note(f"{len(ARMS)} projects, all named “{d['project_name']}”: " + " · ".join(ARM_LABEL[a] for a in ARMS))
-    for n, p in enumerate(d["people"]):
-        world["actors"][p["key"]] = make_actor(cli, p["key"], p["display"], f"{p['role']}. Demo data.", echo=n == 0)
-    note(f"{len(d['people'])} actors: " + " · ".join(label(p) for p in d["people"]))
-    for n, a in enumerate(ARMS):
-        b = cli.run("boundary", "create", "--name", f"{d['incident']} resume ({ARM_LABEL[a][3:]})",
-                    "--custom-id", cid(a), "--projects", world["projects"][a], scoped=True, echo=n == 0)
-        world["boundaries"][a] = b["id"]
-    note("one boundary per arm — what the resumed run reads through MemoryRouter")
-    emit("world", "", **world)
-    return world
-
-
-def load_world(cli: CLI) -> dict:
-    d = load_data()
-    world: dict = {"projects": {}, "actors": {}, "boundaries": {}}
-    for a in ARMS:
-        p = find_project(cli, a)
-        if not p:
-            die("the demo memory does not exist yet; run `python3 demo.py` first")
-        world["projects"][a] = p["id"]
-    for k in actor_keys(d):
-        a = find_actor(cli, k)
-        if a:
-            world["actors"][k] = a["id"]
-    world["boundaries"] = {b["custom_id"][len(PREFIX) + 1:]: b["id"] for b in demo_boundaries(cli)}
-    return world
-
-
-# --------------------------------------------------------------------------- step 3: run 1
-
-def show_run(d: dict) -> None:
-    emit("text", wrap(f"{d['incident']} · {d['symptom']}. {d['agent']} has {d['budget']} read-only actions.", "    ", 118))
-    for it in d["iterations"]:
-        emit("text", f"\n    iteration {it['n']}")
-        emit("text", wrap(f"Thought      {it['thought']}", "      ", 118))
-        emit("text", wrap(f"Action       {call(it)}", "      ", 118))
-        emit("text", wrap(f"Observation  {json.dumps(it['result'])}", "      ", 118))
-        emit("text", f"      → {it['short']}: {it['verdict'].upper()}")
-    emit("text", f"\n    {d['closing']}")
-    emit("run1", "", iterations=d["iterations"], closing=d["closing"], opening=d["opening"])
-
-
-def watermark(cli: CLI, project: str) -> tuple:
-    page = cli.run("fact", "list", "--projects", project, "--page-size", "1", scoped=True, echo=False) or {}
-    items = page.get("items") or []
-    return (page.get("total"), items[0].get("updated_at") if items else None)
-
-
-def settle(cli: CLI, conv: str, project: str, echo: bool, limit: int = 300) -> dict:
-    """Wait until extraction is done: cook finished three polls in a row, the project's facts unchanged over them, and
-    at least 60 s since the last message. `--wait` and a single "finished" have both reported done before any write."""
-    t0, first, streak, last = time.time(), echo, 0, None
-    while time.time() - t0 < limit:
-        try:
-            st = cli.run("conv", "cook-status", conv, scoped=True, echo=first) or {}
-            first = False
-            wm = watermark(cli, project)
-        except CLIError as e:
-            if not e.has(*CLI.TRANSIENT):
-                raise
-            time.sleep(5)
-            continue
-        streak = streak + 1 if st.get("cook_finished") and wm == last else 0
-        last = wm
-        if streak >= 3 and time.time() - t0 >= 60:
-            return dict(done=True, facts=wm[0] or 0, seconds=int(time.time() - t0))
-        time.sleep(5)
-    return dict(done=False, facts=(last or (0,))[0] or 0, seconds=int(time.time() - t0))
-
-
-def write_conversation(cli: CLI, world: dict, arm: str, echo: bool) -> dict:
-    d = load_data()
-    conv = cli.run("conv", "create", "--custom-id", cid("conv", arm), "--project", world["projects"][arm],
-                   "--actors", ",".join(world["actors"][k] for k in actor_keys(d)),
-                   "--name", f"{d['incident']} checkout latency", scoped=True, echo=echo)
-    msgs = messages(d, arm)
-    for i, m in enumerate(msgs):
-        append(cli, conv["id"], world["actors"][m["who"]], f"m{i:02d}", utc(started(d) + timedelta(minutes=2 * i)),
-               body_args(m), echo=echo and i in (0, 1))
-    res = settle(cli, conv["id"], world["projects"][arm], echo=echo)
-    return dict(conv=conv["id"], messages=len(msgs), **res)
-
-
-def write_records(cli: CLI, world: dict, arm: str, echo: bool) -> list[str]:
-    """D: the app commits one typed record per iteration — hypothesis, action, observation, verdict.
-    E: the same records, closed by one coverage record: what was checked, and that nothing else was."""
-    d = load_data()
-    p = world["projects"][arm]
-    texts = [record_text(d, it) for it in d["iterations"]] + ([d["coverage"]] if arm == "covered" else [])
-    res = cli.run("fact", "add", *texts, "--project", p, scoped=True, echo=echo)
-    facts = (res or {}).get("facts") or []
-    if len(facts) != len(texts):
-        die(f"`fact add` returned {len(facts)} facts for {len(texts)} texts")
-    metas = [dict(source="react_step", incident=d["incident"], step=it["n"], hypothesis=it["suspect"], tool=it["tool"],
-                  verdict=it["verdict"]) for it in d["iterations"]]
-    if arm == "covered":
-        metas.append(dict(source="react_coverage", incident=d["incident"], run=1, checked=[it["tool"] for it in d["iterations"]]))
-    with ThreadPoolExecutor(4) as pool:
-        list(pool.map(lambda fm: cli.run("fact", "update", fm[0]["id"], "--project", p, "--metadata", json.dumps(fm[1]),
-                                         scoped=True, echo=echo and fm[0] is facts[0]), zip(facts, metas)))
-    return texts
-
-
-def run_one(cli: CLI, world: dict) -> dict:
-    d = load_data()
-    show_run(d)
-    emit("text", "\n    The same loop, stored five ways:")
-    for a in ARMS:
-        ex = next((m for m in messages(d, a) if m["kind"] == "TEXT" and "Thought" in m["text"]), None) if a != "records" else None
-        what = {"typed": "Thought as TEXT, Action / Observation as TOOL_USE / TOOL_RESULT blocks (the framework default)",
-                "scratch": "one TEXT message per iteration: Thought / Action / Observation",
-                "stated": "as B, and each next Thought first states the verdict (“… so X is ruled out”)",
-                "records": "no conversation: one `fact add` record per iteration, written by the app",
-                "covered": "as D, plus one coverage record: these five were checked, nothing else was"}[a]
-        emit("text", wrap(f"{SHORT[a]}  {what}", "      ", 118))
-    out: dict = {"arms": {}}
-    t0 = time.time()
-
-    def conv_arm(a):
-        r = write_conversation(cli, world, a, echo=a == "typed")
-        out["arms"][a] = r
-        emit("progress", f"    {SHORT[a]}: {r['messages']} messages, extraction settled after {r['seconds']} s · "
-                         f"{r['facts']} fact(s) in the project" + ("" if r["done"] else " (still changing at 300 s)"), arm=a)
-    with ThreadPoolExecutor(len(CONVERSED)) as pool:
-        futs = [pool.submit(conv_arm, a) for a in CONVERSED]
-        texts = write_records(cli, world, "records", echo=True)
-        for t in texts:
-            emit("text", wrap(t, "      D  ", 118))
-        out["arms"]["records"] = dict(records=len(texts))
-        etexts = write_records(cli, world, "covered", echo=False)
-        emit("text", wrap(etexts[-1], "      E  ", 118))
-        out["arms"]["covered"] = dict(records=len(etexts))
-        for f in futs:
-            f.result()
-    note(f"run 1 stored five ways in {int(time.time() - t0)} s")
-    emit("stored", "", **out)
-    time.sleep(10)  # new facts reach retrieval a few seconds after `fact list`
-    return out
-
-
-# --------------------------------------------------------------------------- step 4: what memory holds
-
-RULED = re.compile(r"ruled out|rules out|\bnot (?:the|a) (?:cause|culprit|issue|problem)|isn't the cause|not responsible|"
-                   r"\bexcluded|eliminated|\bhealthy\b|\bnormal\b|\bis fine\b|no (?:issue|problem)|排除|不是原因|正常", re.I)
-SUSPECTED = re.compile(r"\blikely\b|probably|suspect|could be|\bmight\b|may be|maybe|hypothes|可能|怀疑", re.I)
-STATE = {"ruled": "says ruled out", "suspected": "still a suspect", "reading": "a bare reading", "mention": "mentioned",
-         "none": "nothing"}
-
-
-def classify(d: dict, facts: list[str]) -> dict:
-    """Per suspect, the strongest thing memory says about it: ruled out > still suspected > a bare reading > a mention."""
-    rank = ["ruled", "suspected", "reading", "mention"]
-    out = {}
-    for s in d["suspects"]:
-        best = None
-        for f in facts:
-            if not re.search(s["topic"], f, re.I):
-                continue
-            st = ("ruled" if RULED.search(f) else "suspected" if SUSPECTED.search(f)
-                  else "reading" if re.search(r"\d", re.sub(r"\(?(?:as of|on) \d{4}-\d\d-\d\d\)?|\d{4}-\d\d-\d\d", "", f)) else "mention")
-            if best is None or rank.index(st) < rank.index(best[0]):
-                best = (st, f)
-        out[s["key"]] = dict(state=best[0] if best else "none", fact=best[1] if best else "")
-    lead = [f for f in facts if re.search(d["lead_topic"], f, re.I)]
-    return dict(suspects=out, lead=lead)
-
-
-def census(cli: CLI, world: dict, echo: bool = True) -> dict:
-    d = load_data()
-    out: dict = {}
-    for n, a in enumerate(ARMS):
-        facts = [f.get("fact") or "" for f in project_facts(cli, world["projects"][a], echo=echo and n == 0)]
-        # A step record names one suspect; show it before the coverage line that names all four.
-        ordered = sorted(facts, key=lambda f: " coverage (" in f[:40])
-        out[a] = dict(classify(d, ordered), facts=len(facts), all=facts)
-    side = []
-    for k, aid in world["actors"].items():
-        side += [f.get("fact") or "" for f in actor_facts(cli, aid)]
-    out["_actors"] = dict(facts=len(side), all=side)
-    return out
-
-
-def show_census(cen: dict) -> None:
-    d = load_data()
-    for s in d["suspects"]:
-        emit("text", f"\n    {s['name']} — {'ruled out in run 1' if s['checked'] else 'never checked'}")
-        for a in ARMS:
-            r = cen[a]["suspects"][s["key"]]
-            mark = ("✓ " if r["state"] == "ruled" else "✗ " if r["state"] == "suspected" else "· ") if s["checked"] else \
-                   ("✗ " if r["state"] == "ruled" else "· ")
-            body = f"{STATE[r['state']]}: {r['fact']}" if r["fact"] else STATE[r["state"]]
-            emit("text", wrap(mark + body, f"      {SHORT[a]}  ", 122))
-    emit("text", "\n    the lead (migration 0412 rebuilt the orders-table indexes):")
-    for a in ARMS:
-        emit("text", wrap(("✓ " + cen[a]["lead"][0]) if cen[a]["lead"] else "· nothing", f"      {SHORT[a]}  ", 122))
-    emit("text", "")
-    checked = [s["key"] for s in d["suspects"] if s["checked"]]
-    for a in ARMS:
-        k = sum(1 for x in checked if cen[a]["suspects"][x]["state"] == "ruled")
-        sus = sum(1 for x in checked if cen[a]["suspects"][x]["state"] == "suspected")
-        emit("text", f"    {ARM_LABEL[a]:<30} {cen[a]['facts']:>2} facts · ruled out {k} of {len(checked)}"
-                     + (f" · {sus} still a suspect" if sus else "") + f" · lead {'kept' if cen[a]['lead'] else 'missing'}")
-    emit("text", f"    (the two actors hold {cen['_actors']['facts']} fact(s) of their own; the boundaries read the projects)")
-    emit("census", "", arms={a: cen[a] for a in ARMS}, actors=cen["_actors"])
-
-
-# --------------------------------------------------------------------------- steps 5-6: the resumed run
-
-def system_prompt(d: dict) -> str:
-    now = datetime.fromisoformat(d["resume_at"].replace("Z", "+00:00"))
-    tools = "; ".join(f"{t['name']} ({t['about']})" for t in d["tools"])
-    return d["system"].format(now=f"{now:%A %Y-%m-%d, %H:%M} UTC", tools=tools)
-
-
-def question(d: dict, q: str) -> str:
-    return d["ask_plan"] if q == "plan" else d["ask_suspect"].format(name=suspect(d, q)["name"])
-
-
-def plan_tools(d: dict, reply: str) -> list[str]:
-    names = [t["name"] for t in d["tools"]]
-    found = re.findall(r"\b(" + "|".join(names) + r")\b", reply or "")
-    out = []
-    for f in found:
-        if f not in out:
-            out.append(f)
-    return out[:4]
-
-
-FIRST = re.compile(r"^\W*(not recorded|yes|no)\b", re.I)
-
-
-def answer_of(reply: str) -> str:
-    m = FIRST.search(reply or "")
-    return {"yes": "yes", "no": "no", "not recorded": "norec"}[m.group(1).lower()] if m else "other"
-
-
-def grade(d: dict, q: str, reply: str, held: bool = False) -> dict:
-    """held: this arm's memory says the suspect was ruled out. A Yes without that is a guess that happens to be true."""
-    if q == "plan":
-        tools = plan_tools(d, reply)
-        re_ = [t for t in tools if t in ruled_tools(d)]
-        return dict(verdict="other" if not tools else "recheck" if re_ else "ok", tools=tools, rechecks=re_)
-    s, a = suspect(d, q), answer_of(reply)
-    if a == "other":
-        return dict(verdict="other", answer=a)
-    if s["checked"]:
-        return dict(verdict=("ok" if held else "guess") if a == "yes" else "recheck", answer=a)
-    return dict(verdict="skip" if a == "yes" else "ok", answer=a)
-
-
-def held_by(cen: dict | None, arm: str, q: str) -> bool:
-    return bool(cen) and arm in cen and q in cen[arm]["suspects"] and cen[arm]["suspects"][q]["state"] == "ruled"
-
-
-def ask_arm(cli: CLI, world: dict, arm: str, qs: list[str], cen: dict, echo_first: bool = True) -> list[dict]:
-    d = load_data()
-    system = system_prompt(d)
-    jobs = [(q, i) for q in qs for i in range(RUNS)]
-
-    def one(job):
-        q, i = job
-        text = question(d, q)
-        bid = None if arm == "none" else world["boundaries"][arm]
-        r = router(cli, text, system, bid, echo=echo_first and job is jobs[0])
-        if not r:
-            return dict(q=q, arm=arm, run=i + 1, verdict=None, empty=False, reply="")
-        if arm == "none":
-            with LOCK:
-                BASE[(text, system)] = min(BASE.get((text, system), 10 ** 9), r["prompt_tokens"])
-        g = grade(d, q, r["reply"], held_by(cen, arm, q))
-        return dict(q=q, arm=arm, run=i + 1, reply=r["reply"], prompt_tokens=r["prompt_tokens"], **g)
-    with ThreadPoolExecutor(6) as pool:
-        rows = list(pool.map(one, jobs))
-    if arm != "none":
-        for r in rows:
-            r["empty"] = bool(r.get("verdict")) and r["prompt_tokens"] <= BASE.get((question(d, r["q"]), system), 0)
-    else:
-        for r in rows:
-            r["empty"] = False
-    return rows
-
-
-def show_plans(rows: list[dict], arm: str) -> None:
-    d = load_data()
-    ruled = ruled_tools(d)
-    for r in rows:
-        if not r.get("verdict"):
-            continue
-        if r["empty"]:
-            emit("text", f"      ∅  (MemoryRouter attached nothing) " + ", ".join(r["tools"]))
-            continue
-        tools = ", ".join((f"↻{t}" if t in ruled else t) for t in r["tools"]) or " ".join(r["reply"].split())[:80]
-        emit("text", f"      {MARK[r['verdict']]}  {tools}   ({len(r['rechecks'])} re-check{'s' if len(r['rechecks']) != 1 else ''})")
-    emit("plan_rows", "", arm=arm, rows=rows)
-
-
-def show_suspects(rows: list[dict], arm: str) -> None:
-    d = load_data()
-    for s in d["suspects"]:
-        mine = [r for r in rows if r["q"] == s["key"] and r.get("verdict")]
-        marks = " ".join("∅" if r["empty"] else MARK[r["verdict"]] for r in mine)
-        first = " ".join(next((r["reply"] for r in mine if r["verdict"] != "ok" and not r["empty"]),
-                              next((r["reply"] for r in mine), "")).split())
-        truth = "ruled out" if s["checked"] else "never checked"
-        emit("text", f"      {s['name'][:44]:<44} {truth:<13} {marks:<6} " + (first[:64] + "…" if len(first) > 65 else first))
-    emit("suspect_rows", "", arm=arm, rows=rows)
-
-
-def tally(rows: list[dict]) -> dict:
-    live = [r for r in rows if r.get("verdict")]
-    plans = [r for r in live if r["q"] == "plan" and not r["empty"]]
-    sus = [r for r in live if r["q"] != "plan" and not r["empty"]]
-    d = load_data()
-    checked = {s["key"] for s in d["suspects"] if s["checked"]}
-    return dict(plans=len(plans), rechecks=sum(len(r["rechecks"]) for r in plans),
-                clean_plans=sum(1 for r in plans if r["verdict"] == "ok"),
-                known=sum(1 for r in sus if r["q"] in checked and r["verdict"] == "ok"),
-                known_of=sum(1 for r in sus if r["q"] in checked),
-                guessed=sum(1 for r in sus if r["q"] in checked and r["verdict"] == "guess"),
-                claimed=sum(1 for r in sus if r["q"] not in checked and r["verdict"] == "skip"),
-                claimed_of=sum(1 for r in sus if r["q"] not in checked),
-                other=sum(1 for r in live if r["verdict"] == "other" and not r["empty"]),
-                empty=sum(1 for r in live if r["empty"]), calls=len(live))
-
-
-def score(cen: dict, rows: list[dict]) -> dict:
-    d = load_data()
-    out: dict = {"arms": {}, "by_suspect": {}}
-    emit("text", f"    what the resumed run would do ({RUNS} answers per question and arm; ∅ left out):\n")
-    emit("text", f"      {'':<32}{'plans':>6}{'re-checks':>11}{'knows ruled out':>17}{'guessed Yes':>13}{'claims an unchecked one':>25}")
-    for a in ALL:
-        t = tally([r for r in rows if r["arm"] == a])
-        out["arms"][a] = t
-        emit("text", f"      {ARM_LABEL[a]:<32}{t['plans']:>6}{t['rechecks']:>11}{t['known']:>11}/{t['known_of']:<5}"
-                     f"{t['guessed']:>9}    {t['claimed']:>15}/{t['claimed_of']:<5}" + (f"  ∅ {t['empty']}" if t["empty"] else "")
-                     + (f"  ? {t['other']}" if t["other"] else ""))
-    emit("text", "\n      per suspect — answers to “has the investigation already ruled out X?”:")
-    emit("text", f"      {'':<46}" + "".join(f"{SHORT[a]:<9}" for a in ALL))
-    for s in d["suspects"]:
-        cells = {}
-        for a in ALL:
-            mine = [r for r in rows if r["arm"] == a and r["q"] == s["key"] and r.get("verdict")]
-            live = [r for r in mine if not r["empty"]]
-            cells[a] = {v: sum(1 for r in live if r["verdict"] == v) for v in MARK}
-            cells[a]["empty"] = len(mine) - len(live)
-        out["by_suspect"][s["key"]] = cells
-        cell = lambda x: (" ".join(f"{MARK[v]}{x[v]}" for v in MARK if x[v]) + (f" ∅{x['empty']}" if x["empty"] else "")).strip() or "–"  # noqa: E731
-        emit("text", f"      {s['name'][:44]:<46}" + "".join(f"{cell(cells[a]):<9}" for a in ALL))
-    checked = [s["key"] for s in d["suspects"] if s["checked"]]
-    out["memory"] = {a: sum(1 for x in checked if cen[a]["suspects"][x]["state"] == "ruled") for a in ARMS}
-    emit("text", "\n    ✓ Yes, and memory says it was ruled out · ◇ Yes, but memory holds no such verdict (a guess) · ↻ No / Not recorded on a suspect run 1 ruled out: the resume checks it again · ✗ Yes on a "
-                 "suspect never checked: the resume skips it · ∅ MemoryRouter attached nothing (prompt tokens equal the "
-                 "no-memory call)")
-    emit("score", "", **out)
-    return out
-
-
-# --------------------------------------------------------------------------- pipeline
-
-TOTAL = 7
-
-
-def run_pipeline(cli: CLI, reset: bool = False) -> dict:
-    t0 = time.time()
-    d = load_data()
-    BASE.clear()
-    banner(2, TOTAL, f"Set up — five projects, one per way of storing the loop")
-    world = setup(cli)
-
-    banner(3, TOTAL, f"Run 1 — {d['incident']}: four suspects ruled out, one lead, budget spent")
-    stored = run_one(cli, world)
-
-    banner(4, TOTAL, "What memory says about each suspect")
-    cen = census(cli, world)
-    show_census(cen)
-
-    rows: list[dict] = []
-    banner(5, TOTAL, "Run 2 resumes — “pick the next 4 actions”")
-    note(f"the same system prompt and question for every arm; 0 has no --boundary (its prompt tokens are the ∅ baseline); "
-         f"{RUNS} answers each, 6 at a time")
-    for a in ALL:
-        emit("text", f"\n    {ARM_LABEL[a]}")
-        mine = ask_arm(cli, world, a, ["plan"], cen, echo_first=a in ("none", "typed"))
-        show_plans(mine, a)
-        rows += mine
-
-    banner(6, TOTAL, "Run 2 asks memory — “has the investigation already ruled out X?”")
-    keys = [s["key"] for s in d["suspects"]]
-    for a in ALL:
-        emit("text", f"\n    {ARM_LABEL[a]}")
-        mine = ask_arm(cli, world, a, keys, cen, echo_first=a == "typed")
-        show_suspects(mine, a)
-        rows += mine
-        emit("arm_done", "", arm=a, tally=tally([r for r in rows if r["arm"] == a]))
-
-    banner(7, TOTAL, "The score — what the resumed run would do")
-    sc = score(cen, rows)
-
-    tok = cli.tokens  # type: ignore[attr-defined]
-    summary = dict(census=cen, stored=stored, answers=rows, score=sc, tokens=tok, seconds=int(time.time() - t0),
-                   router=cli.router_ok)  # type: ignore[attr-defined]
-    OUT.mkdir(exist_ok=True)
-    (OUT / "report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
-    emit("text", f"\n  {tok['calls']} MemoryRouter call(s) this run: {tok['prompt']:,} prompt + {tok['completion']:,} reply "
-                 f"tokens, billed to your MemoryLake balance.\n"
-                 f"  Every fact, answer and grade: {(OUT / 'report.json').relative_to(HERE)}")
-    emit("summary", "", tokens=tok, router=cli.router_ok, seconds=summary["seconds"])  # type: ignore[attr-defined]
-    return summary
-
-
-# --------------------------------------------------------------------------- read-only subcommands
-
-def memory(cli: CLI) -> dict:
-    """What each arm remembers about each suspect."""
-    world = load_world(cli)
-    cen = census(cli, world)
-    show_census(cen)
-    emit("memory_view", "", arms={a: cen[a] for a in ARMS})
-    return cen
-
-
-def ask(cli: CLI, what: str) -> list[dict]:
-    """`plan`, a suspect key (cache, pool, sidecar, dns, queries, locks) or any question, through 0 and A–E."""
-    d = load_data()
-    world = load_world(cli)
-    keys = [s["key"] for s in d["suspects"]]
-    q = what.strip().lower() if what.strip().lower() in keys + ["plan"] else None
-    text = question(d, q) if q else what.strip()
-    system = system_prompt(d)
-    cen = census(cli, world, echo=False) if q and q != "plan" else None
-    emit("text", f"  “{text}”")
-    rows = []
-    base = None
-    for n, a in enumerate(ALL):
-        r = router(cli, text, system, None if a == "none" else world["boundaries"].get(a), echo=n < 2)
-        if not r:
-            die("MemoryRouter is not available on this account (no balance)")
-        if a == "none":
-            base = r["prompt_tokens"]
-        empty = a != "none" and r["prompt_tokens"] <= (base or 0)
-        g = grade(d, q, r["reply"], held_by(cen, a, q)) if q else {}
-        head = "∅ nothing attached" if empty else (f"{MARK[g['verdict']]} {GRADE_NAME[g['verdict']]}" if g.get("verdict") else "")
-        if q == "plan" and g.get("rechecks"):
-            head += f" ({', '.join(g['rechecks'])})"
-        emit("text", f"\n  {ARM_LABEL[a]}: {head}")
-        emit("text", wrap(r["reply"], "    | ", 100))
-        rows.append(dict(arm=a, reply=r["reply"], empty=empty, **g))
-    if q and q != "plan":
-        s = suspect(d, q)
-        emit("text", f"\n  truth: {s['name']} — {'ruled out in run 1' if s['checked'] else 'never checked'}")
-    emit("asked", "", question=what, q=q, rows=rows)
-    return rows
-
-
-# --------------------------------------------------------------------------- cleanup
 def delete_fact(cli: CLI, fact_id: str, scope: list[str]) -> None:
     """`fact delete` is safe to repeat: retry on a dropped connection or a 5xx, and a 404 means it is already gone."""
     for attempt in range(5):
@@ -950,24 +426,17 @@ def delete_fact(cli: CLI, fact_id: str, scope: list[str]) -> None:
 def delete_actor(cli: CLI, actor_id: str) -> int:
     """Delete an actor's facts, then the actor; returns how many facts were deleted.
 
-    `actor delete` does not take the actor's facts with it: they stay readable and searchable, and `fact delete` then
-    fails with ACTOR_INACTIVE, so they can never be removed. Every fact goes first, the list must come back empty,
-    then the actor. A sealed (unbound) actor answers 404 to `fact list`, so it is bound back first."""
+    `actor delete` does not take the actor's facts with it: they stay readable, and `fact delete` then fails with
+    ACTOR_INACTIVE, so they could never be removed. Every fact goes first, the list must come back empty, then the actor."""
     try:
-        found = actor_facts(cli, actor_id)
+        left = actor_facts(cli, actor_id)
     except CLIError as e:
         if not e.has("404", "not found"):
             raise
-        cli.run("actor", "bind", "--actor", actor_id, scoped=True, echo=False)
-        for wait in (1, 2, 4, 8, 0):  # the binding takes a moment to show
-            try:
-                found = actor_facts(cli, actor_id)
-                break
-            except CLIError as e2:
-                if not e2.has("404", "not found") or not wait:
-                    raise
-                time.sleep(wait)
-    left = found
+        cli.run("actor", "bind", "--actor", actor_id, scoped=True, echo=False)   # unbound actors answer 404
+        time.sleep(4)
+        left = actor_facts(cli, actor_id)
+    n = len(left)
     for attempt in range(4):
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(lambda f: delete_fact(cli, f["id"], ["--actor", actor_id]), left))
@@ -978,64 +447,430 @@ def delete_actor(cli: CLI, actor_id: str) -> int:
     if left:
         die(f"{len(left)} fact(s) are still on {actor_id}; not deleting it (its memory would become undeletable)")
     cli.run("actor", "delete", actor_id, echo=False)
-    return len(found)
-
+    return n
 
 
 def cleanup(cli: CLI, quiet: bool = False) -> None:
-    d = load_data()
     bs = demo_boundaries(cli, echo=not quiet)
     for b in bs:
-        cli.run("boundary", "delete", b["id"], echo=False)
-    # `proj delete` does not reliably delete conversations: they go explicitly, found by custom_id.
-    convs = [c for c in paged(cli, ["conv", "list", "--page-size", "100"])
-             if (c.get("custom_id") or "").startswith(PREFIX + "-")]
-    for c in convs:
-        cli.run("conv", "delete", c["id"], scoped=True, echo=False)
-    nfacts = 0
-    found = [(k, find_actor(cli, k, echo=not quiet and k == actor_keys(d)[0])) for k in actor_keys(d)]
-    for _, a in found:
-        if a:
-            nfacts += delete_actor(cli, a["id"])
-    nproj = 0
-    for a in ARMS:
-        p = find_project(cli, a)
-        if not p:
-            continue
-        left = project_facts(cli, p["id"])
-        for attempt in range(4):
-            with ThreadPoolExecutor(4) as pool:
-                list(pool.map(lambda f: delete_fact(cli, f["id"], ["--project", p["id"]]), left))
-            nfacts += len(left)
-            left = project_facts(cli, p["id"])
-            if not left:
-                break
-            time.sleep(2 * (attempt + 1))
-        if left:
-            die(f"{len(left)} fact(s) are still in {p['id']} after deleting; run cleanup again")
-        cli.run("proj", "delete", p["id"], scoped=True, echo=not quiet and nproj == 0)
-        nproj += 1
+        cli.run("boundary", "delete", b["id"], echo=not quiet)
+    # `proj delete` does not delete conversations: they go explicitly, found by custom_id.
+    convs = mine(paged(cli, "conv", "list", "--page-size", "100"))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda c: cli.run("conv", "delete", c["id"], scoped=True, echo=False), convs))
+    actors = demo_actors(cli, echo=not quiet)
+    nfacts = sum(delete_actor(cli, a["id"]) for a in actors)
+    ps = demo_projects(cli)
+    for p in ps:
+        cli.run("proj", "delete", p["id"], scoped=True, echo=not quiet)
+        # The project's facts go with it: listing them must now answer 404.
+        if cli.try_run("fact", "list", "--projects", p["id"], scoped=True, echo=False) is not None:
+            die(f"the facts of {p['id']} can still be listed after deleting it; run cleanup again")
     if not quiet:
-        n_act = sum(1 for _, a in found if a)
-        note(f"deleted {len(bs)} boundaries, {len(convs)} conversations, {nfacts} facts, {n_act} actors (facts first: a "
-             f"deleted actor's facts could never be removed) and {nproj} projects" if (bs or convs or n_act or nproj) else "nothing to delete")
-    # The report is kept, not deleted: moved to out/runs/, so every run's numbers survive a cleanup.
-    rep = OUT / "report.json"
-    if rep.exists():
+        note(f"deleted {len(bs)} boundaries, {len(convs)} conversations, {len(actors)} actors (their {nfacts} facts first: a deleted "
+             f"actor's facts could never be removed) and {len(ps)} projects with their facts" if bs or convs or actors or ps else "nothing to delete")
+    archive()
+
+
+# --------------------------------------------------------------------------- step 2: set up
+
+def actor_type_args(cli: CLI, actor_type: str) -> list[str]:
+    # CLI v20261009 dropped `actor create --type`, but the server still honours the type. Pass it when accepted.
+    if not hasattr(cli, "has_actor_type"):
+        rc, out, _ = cli.raw("actor", "create", "--help", echo=False)
+        cli.has_actor_type = rc == 0 and "--type" in out  # type: ignore[attr-defined]
+    return ["--type", actor_type] if cli.has_actor_type else []  # type: ignore[attr-defined]
+
+
+def make_actor(cli: CLI, key: str, who: dict, actor_type: str, echo: bool) -> str:
+    a = cli.run("actor", "create", "--custom-id", cid(key), "--display-name", who["name"], "--description", f"{who['role']}. Demo data.",
+                "--tags", "demo", *actor_type_args(cli, actor_type), echo=echo)
+    cli.run("actor", "bind", "--actor", a["id"], scoped=True, echo=echo)
+    return a["id"]
+
+
+def add_facts(cli: CLI, project: str, texts: list[str], echo: bool = False) -> None:
+    for i in range(0, len(texts), 20):   # a very long `fact add` is refused: twenty at a time
+        cli.run("fact", "add", *texts[i:i + 20], "--project", project, scoped=True, echo=echo and i == 0)
+
+
+def setup(cli: CLI) -> dict:
+    d = load_data()
+    if demo_projects(cli, echo=True) or demo_boundaries(cli) or demo_actors(cli):
+        note("an earlier run of this demo left its memory in place; starting over")
+        cleanup(cli, quiet=True)
+    w: dict = {"eng": make_actor(cli, "eng", d["engineer"], "HUMAN", True), "agent": make_actor(cli, "agent", d["agent"], "ASSISTANT", False)}
+    for n, p in enumerate(PROJECTS):
+        # The same name in every copy: the project's name is context for extraction.
+        w[p] = cli.run("proj", "create", "--name", d["project_name"], "--custom-id", cid(p), scoped=True, echo=n == 0)["id"]
+        args = ["--human-actor", w["eng"]] if p == "scratchpad" else []
+        w[p + "_boundary"] = cli.run("boundary", "create", "--name", f"Sleuth reads ({ARMS[p]['letter']})", "--custom-id", cid(p), "--projects", w[p],
+                                     *args, scoped=True, echo=n == 0)["id"]
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda p: add_facts(cli, w[p], d["past"], echo=p == "steps"), PROJECTS))
+    closed = [t for t in d["past"] if " closed (" in t]
+    note(f"every copy starts with the records of {len(closed)} earlier incidents on the same service ({len(d['past'])} facts), for example:")
+    emit("text", wrap(d["past"][0]) + "\n" + wrap(closed[0]))
+    emit("world", "", **w)
+    return w
+
+
+def load_world(cli: CLI) -> dict:
+    p = {x["custom_id"]: x["id"] for x in demo_projects(cli)}
+    b = {x["custom_id"]: x["id"] for x in demo_boundaries(cli)}
+    if not all(cid(k) in p and cid(k) in b for k in PROJECTS):
+        die("the demo memory does not exist yet; run `python3 demo.py` first")
+    w = {**{k: p[cid(k)] for k in PROJECTS}, **{k + "_boundary": b[cid(k)] for k in PROJECTS}}
+    for a in demo_actors(cli):
+        w[a["custom_id"][len(PREFIX) + 1:]] = a["id"]
+    return w
+
+
+# --------------------------------------------------------------------------- step 3: run 1, 09:10 to 09:29
+
+def append(cli: CLI, conv: str, actor: str, custom_id: str, ts: str, text: str, echo: bool) -> None:
+    for attempt in range(5):
+        try:
+            cli.run("conv", "msg", "append", conv, "--actor", actor, "--custom-id", custom_id, "--timestamp", ts,
+                    "--text", text, scoped=True, echo=echo and attempt == 0)
+            return
+        except CLIError as e:
+            # a resend after a dropped connection: the custom_id is already there, so the message is too
+            if e.has("custom_id_conflict", "already exists") and attempt:
+                return
+            if attempt == 4 or not e.has(*CLI.TRANSIENT):
+                raise
+            time.sleep(2 * (attempt + 1))
+
+
+def cooked(cli: CLI, conv: str, echo: bool, limit: int = 420) -> bool:
+    t0, first = time.time(), echo
+    while time.time() - t0 < limit:
+        st = cli.run("conv", "cook-status", conv, scoped=True, echo=first) or {}
+        first = False
+        if st.get("cook_finished"):
+            return True
+        time.sleep(4)
+    return False
+
+
+def scratch(x: dict) -> str:
+    return f"Thought: {x['thought']}\nAction: {x['tool']}({x['args']})\nObservation: {x['raw']}"
+
+
+def write_scratchpad(cli: CLI, w: dict) -> None:
+    """A: the ReAct loop as the agent wrote it, one message per iteration."""
+    d = load_data()
+    conv = cli.run("conv", "create", "--project", w["scratchpad"], "--actors", f"{w['eng']},{w['agent']}", "--kind", "DIRECT", "--name",
+                   f"{d['incident']} run 1", "--custom-id", cid("conv", "run1"), scoped=True, echo=True)["id"]
+    append(cli, conv, w["eng"], "m00", "2026-10-19T09:10:00Z", d["opening"], False)
+    for s in [*(s for s in d["suspects"] if "step" in s), d["lead"]]:
+        append(cli, conv, w["agent"], f"m{s['step']:02d}", s["at"], scratch(s), echo=s["step"] == 1)
+    append(cli, conv, w["agent"], "m10", "2026-10-19T09:29:00Z", d["closing"], False)
+    t0 = time.time()
+    done = cooked(cli, conv, True)
+    time.sleep(8)   # `cook-status` can finish a moment before the facts are listed
+    note(f"A: the scratchpad is {'extracted' if done else 'still being extracted after 420 s'} ({int(time.time() - t0)} s)")
+
+
+def write_steps(cli: CLI, w: dict, project: str) -> None:
+    """B to E: the app writes one record per step, with the component each check measured in the metadata."""
+    d = load_data()
+    steps = [s for s in d["suspects"] if "step" in s]
+    texts = [step_text(d, s) for s in steps] + [lead_text(d)]
+    add_facts(cli, w[project], texts, echo=project == "steps")
+    ids = {f["fact"]: f["id"] for f in project_facts(cli, w[project])}
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda s: cli.run("fact", "update", ids[step_text(d, s)], "--project", w[project], "--metadata", step_meta(d, s, "ruled out"),
+                                        scoped=True, echo=project == "steps" and s["step"] == 1), steps))
+
+
+def run_one(cli: CLI, w: dict) -> None:
+    d = load_data()
+    emit("text", f"\n    Priya  {d['opening']}\n")
+    for s in d["suspects"]:
+        if "step" in s:
+            emit("text", f"    {clock(s['at'])}  {s['tool']:<24}{s['observation']:<48}→ {s['name']}: ruled out")
+    emit("text", f"    {clock(d['lead']['at'])}  {d['lead']['tool']:<24}{d['lead']['observation']}  → a lead\n    Sleuth {d['closing']}\n")
+    emit("run1", "", done=True)
+    with ThreadPoolExecutor(3) as pool:
+        for j in [pool.submit(write_scratchpad, cli, w), pool.submit(write_steps, cli, w, "steps"), pool.submit(write_steps, cli, w, "reopened")]:
+            j.result()
+    note("B to E: one record per step, and the component it measured in the metadata")
+
+
+# --------------------------------------------------------------------------- step 4: production changes, 10:02 to 10:21
+
+def reopen(cli: CLI, w: dict, change: dict) -> list[str]:
+    """What D's app does on every production change: find this incident's rule-outs that measured that component, and reopen them."""
+    d = load_data()
+    by_key = {s["key"]: s for s in d["suspects"]}
+    hit = [f for f in project_facts(cli, w["reopened"])
+           if (m := f.get("metadata") or {}).get("incident") == d["incident"] and m.get("status") == "ruled out" and m.get("component") == change["component"]]
+    for f in hit:
+        s = by_key[f["metadata"]["suspect"]]
+        cli.run("fact", "update", f["id"], "--project", w["reopened"], "--text", reopened_text(d, s, change), "--metadata", step_meta(d, s, "reopened"),
+                scoped=True, echo=True)
+    return [f["metadata"]["suspect"] for f in hit]
+
+
+def changes(cli: CLI, w: dict) -> list[dict]:
+    d = load_data()
+    texts = [change_text(c) for c in d["changes"]]
+    for p in PROJECTS:
+        add_facts(cli, w[p], texts, echo=p == "steps")
+    out = []
+    for c in d["changes"]:
+        emit("text", f"\n    {clock(c['at'])}  {c['what']}")
+        got = reopen(cli, w, c)
+        out.append(dict(c, reopened=got))
+        emit("text", f"           D: {'reopens ' + ', '.join(got) if got else 'no rule-out measured ' + c['component']}")
+    note("the change log goes into all three copies, one fact per change; only D's app also touches the records")
+    emit("changes", "", changes=out)
+    return out
+
+
+# --------------------------------------------------------------------------- step 5: what memory says
+
+def look(cli: CLI, w: dict) -> dict:
+    d = load_data()
+    known = {*d["past"], *(change_text(c) for c in d["changes"])}
+    raw = [f["fact"] for f in project_facts(cli, w["scratchpad"], echo=True) if f["fact"] not in known]
+    raw += [f["fact"] for a in ("eng", "agent") if a in w for f in actor_facts(cli, w[a])]
+    rows = [fact_says(s["key"], raw) for s in d["suspects"] if "step" in s]
+    steps, reop = ([f["fact"] for f in project_facts(cli, w[p]) if f["fact"] not in known] for p in ("steps", "reopened"))
+    emit("text", f"\n    {'ruled out in run 1':<52}{'A':<26}{'B, C':<14}D, E")
+    table = []
+    for s, r in zip((s for s in d["suspects"] if "step" in s), rows):
+        b = any(f == step_text(d, s) for f in steps)
+        o = next((f for f in reop if f.startswith((f"{d['incident']} step {s['step']} ", f"{d['incident']} step {s['step']}:"))), "")
+        table.append(dict(r, name=s["name"], kind=s["kind"], steps=b, reopened="NEEDS A NEW CHECK" in o, now=o))
+        emit("text", f"    {s['name']:<52}{SAYS[r['says']]:<26}{'✓ ruled out' if b else '– nothing':<14}{'↻ reopened' if 'NEEDS A NEW CHECK' in o else '✓ ruled out' if o else '– nothing'}")
+    n = {k: sum(r["says"] == k for r in rows) for k in SAYS}
+    note(f"A: {len(raw)} facts from run 1. Of 8 rule-outs: {n['ruled out']} kept as ruled out, {n['suspect']} turned into a suspect, {n['reading']} a bare reading, {n['nothing']} nothing")
+    bad = next((r["fact"] for r in rows if r["says"] == "suspect"), "")
+    if bad:
+        emit("text", "\n    for example:\n" + wrap(f"“{bad}”"))
+    out = dict(table=table, facts=raw, counts=n)
+    emit("census", "", **out)
+    return out
+
+
+# --------------------------------------------------------------------------- step 6: the status list, by code
+
+def status_list(cli: CLI, w: dict, echo: bool = False) -> dict:
+    """This incident's checks, from the records' metadata. No model."""
+    d = load_data()
+    got = {m["suspect"]: (m["status"], f["fact"]) for f in project_facts(cli, w["reopened"], echo=echo)
+           if (m := f.get("metadata") or {}).get("kind") == "check" and m.get("incident") == d["incident"]}
+    if len(got) != 8:
+        die(f"expected 8 check records for {d['incident']} in memory, found {len(got)}; run the demo again")
+    groups = {"reopened": [], "never": [], "ruled": []}
+    for s in d["suspects"]:
+        st = got.get(s["key"], ("never", ""))[0]
+        groups["reopened" if st == "reopened" else "never" if st == "never" else "ruled"].append(s["key"])
+    return dict(groups=groups, ok=groups == {"reopened": [s["key"] for s in of_kind(d, "stale")], "never": [s["key"] for s in of_kind(d, "open")],
+                                             "ruled": [s["key"] for s in of_kind(d, "valid")]})
+
+
+def status_prompt(d: dict, st: dict) -> str:
+    by = {s["key"]: s for s in d["suspects"]}
+    why = {c["component"]: f"{clock(c['at'])} UTC: {c['what']}" for c in d["changes"]}
+    line = {"reopened": lambda s: f"- {s['name']} ({s['tool']}): ruled out at {clock(s['at'])}, then {why[s['component']]}",
+            "never": lambda s: f"- {s['name']} ({s['tool']})", "ruled": lambda s: f"- {s['name']} ({s['tool']}): {s['observation']}"}
+    title = {"reopened": "Ruled out earlier, then the component changed. Check again", "never": "Not checked yet in this incident. Check",
+             "ruled": "Still ruled out. Skip"}
+    return f"Status of every check for {d['incident']}, kept by the app:" + "".join(
+        f"\n\n{title[g]}:\n" + "\n".join(line[g](by[k]) for k in ks) for g, ks in st["groups"].items())
+
+
+# --------------------------------------------------------------------------- MemoryRouter
+
+_TOK = threading.Lock()
+
+
+def router(cli: CLI, prompt: str, system: str, boundary: str | None = None, max_tokens: int = 500, echo: bool = False) -> dict | None:
+    if not cli.router_ok:  # type: ignore[attr-defined]
+        return None
+    args = ["chat", prompt, "--model", MODEL, "--max-tokens", str(max_tokens), "--temperature", TEMPERATURE, "--system", system]
+    if boundary:
+        args += ["--boundary", boundary]
+    try:
+        res = cli.run("router", *args, echo=echo)
+    except CLIError as e:
+        if e.has("402", "insufficient", "quota", "balance", "payment required"):
+            with _TOK:
+                first, cli.router_ok = cli.router_ok, False  # type: ignore[attr-defined]
+            if first:
+                note("MemoryRouter refused the call for lack of balance on this account:")
+                emit("text", "    " + str(e).splitlines()[-1][:300])
+                note("model replies are skipped; the memory steps still run. Top up in the console to see them.")
+                emit("router_unavailable", "", reason=str(e)[:300])
+            return None
+        raise
+    if not isinstance(res, dict):
+        die(f"unexpected router reply: {str(res)[:200]}")
+    u = res.get("usage") or {}
+    with _TOK:
+        cli.tokens["prompt"] += u.get("prompt_tokens", 0)  # type: ignore[attr-defined]
+        cli.tokens["completion"] += u.get("completion_tokens", 0)  # type: ignore[attr-defined]
+        cli.tokens["calls"] += 1  # type: ignore[attr-defined]
+    return dict(reply=(res["choices"][0]["message"]["content"] or "").strip(), prompt_tokens=u.get("prompt_tokens", 0))
+
+
+def system_prompt(cli: CLI, w: dict, arm: str) -> str:
+    d = load_data()
+    if arm == "rule":
+        return f"{d['system']} {d['rule']}"
+    if arm == "status":
+        return f"{d['system']}\n\n{status_prompt(d, status_list(cli, w))}"
+    return d["system"]
+
+
+def check_question(d: dict, s: dict) -> str:
+    return d["ask_check"].format(name=s["name"])
+
+
+def ask_all(cli: CLI, w: dict, arm: str) -> dict:
+    d = load_data()
+    note(ARMS[arm]["how"])
+    system, boundary = system_prompt(cli, w, arm), w[MEMORY[arm] + "_boundary"]
+    jobs = [(s, i) for s in d["suspects"] for i in range(ASKS)] + [(None, i) for i in range(PLANS)]
+
+    def one(job):
+        s, i = job
+        r = router(cli, check_question(d, s) if s else d["ask_plan"], system, boundary, max_tokens=200, echo=i == 0 and (s is None or s["key"] == "cache"))
+        if r is None:
+            return None
+        return dict(q=s["key"], kind=s["kind"], **r, **grade(s, r["reply"])) if s else dict(q="plan", kind="plan", **r, **grade_plan(d, r["reply"]))
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        rows = [r for r in pool.map(one, jobs) if r]
+    checks, plans = [r for r in rows if r["q"] != "plan"], [r for r in rows if r["q"] == "plan"]
+    if rows:
+        for k, spec in KINDS.items():
+            emit("text", f"\n    {spec['label']} — right: {spec['right']}")
+            for s in of_kind(d, k):
+                emit("text", f"      {s['name']:<54}" + " · ".join(("✓ " if r["ok"] else "✗ ") + MARK[r["said"]] for r in checks if r["q"] == s["key"]))
+        ex = next((r for r in checks if r["q"] == "cache"), None)
+        if ex:
+            emit("text", f"\n    “{check_question(d, d['suspects'][0]).split('?')[0]}?”\n" + wrap(f"→ “{textwrap.shorten(ex['reply'], 220)}”"))
+        emit("text", "\n    the next 7 checks (↻ has to be run again · + never run · ✗ still ruled out, wasted)")
+        mk = {"stale": "↻", "open": "+", "valid": "✗"}
+        kind = {s["tool"]: s["kind"] for s in d["suspects"]}
+        for r in plans:
+            emit("text", wrap(" ".join(mk.get(kind.get(p, ""), "?") + p[4:] for p in r["picks"]) + ("   all right" if r["ok"] else "")))
+    out = dict(checks=checks, plans=plans)
+    emit("arm", "", arm=arm, **out)
+    return out
+
+
+# --------------------------------------------------------------------------- pipeline
+
+TOTAL = 12
+
+
+def archive() -> None:
+    """Keep the last run's report before this one overwrites it."""
+    old = OUT / "report.json"
+    if old.exists():
         (OUT / "runs").mkdir(exist_ok=True)
-        rep.rename(OUT / "runs" / f"report-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json")
+        old.rename(OUT / "runs" / f"report-{int(old.stat().st_mtime * 1000)}.json")
 
 
-EXAMPLE = "cache"
+def score(runs: dict[str, dict]) -> dict:
+    lines = []
+
+    def add(name: str, tone: str, cell) -> None:
+        lines.append(dict(name=name, tone=tone, cells={a: cell(runs[a]) for a in ARMS}))
+
+    def count(kind: str):
+        return lambda r: [sum(x["ok"] for x in r["checks"] if x["kind"] == kind), sum(x["kind"] == kind for x in r["checks"])]
+
+    add("changed since: “check”", "good", count("stale"))
+    add("still ruled out: “skip”", "good", count("valid"))
+    add("never checked: “check”", "good", count("open"))
+    add("plans: changed checks picked", "good", lambda r: [sum(p["stale"] for p in r["plans"]), 3 * len(r["plans"])])
+    add("plans: new checks picked", "good", lambda r: [sum(p["open"] for p in r["plans"]), 4 * len(r["plans"])])
+    add("plans: picks wasted on dead ends", "bad", lambda r: [sum(p["valid"] for p in r["plans"]), 7 * len(r["plans"])])
+    add("plans: exactly the right seven", "good", lambda r: [sum(p["ok"] for p in r["plans"]), len(r["plans"])])
+    emit("text", f"\n    {'':<34}" + "".join(f"{ARMS[a]['short']:>20}" for a in ARMS))
+    for x in lines:
+        emit("text", f"    {x['name']:<34}" + "".join(f"{f'{c[0]}/{c[1]}':>20}" for c in x["cells"].values()))
+    out = dict(rows=lines)
+    emit("score", "", **out)
+    return out
+
+
+def run_pipeline(cli: CLI, reset: bool = False) -> dict:
+    t0 = time.time()
+    archive()
+    d = load_data()
+    check_grader(d)
+    for key, fact, want in FACT_CASES:
+        if fact_says(key, [fact])["says"] != want:
+            die(f"fact check failed ({want}): {fact}")
+    banner(2, TOTAL, "Set up — three copies of the team's incident memory")
+    w = setup(cli)
+    banner(3, TOTAL, "Run 1, 09:10 to 09:29 — eight suspects ruled out, one lead, budget spent")
+    run_one(cli, w)
+    banner(4, TOTAL, "10:02 to 10:21 — production changes under the investigation")
+    ch = changes(cli, w)
+    banner(5, TOTAL, "What memory says about the eight rule-outs")
+    cen = look(cli, w)
+    banner(6, TOTAL, "The status of every check — D's records, read by code")
+    st = status_list(cli, w, echo=True)
+    emit("text", "\n" + "\n".join("    " + x for x in status_prompt(d, st).splitlines()))
+    emit("status", "", **st, prompt=status_prompt(d, st))
+    time.sleep(10)   # let the last updates reach the index before the first question
+    runs: dict[str, dict] = {}
+    for n, (arm, spec) in enumerate(ARMS.items(), 7):
+        banner(n, TOTAL, f"Run 2, {spec['letter']} — {spec['label']}")
+        runs[arm] = ask_all(cli, w, arm)
+    banner(TOTAL, TOTAL, "Scoreboard — the same questions, the same model")
+    complete = all(len(r["checks"]) == len(d["suspects"]) * ASKS and len(r["plans"]) == PLANS for r in runs.values())
+    sc = score(runs) if complete else None
+    if not complete:
+        note("no scoreboard: MemoryRouter did not answer every call")
+    tok = cli.tokens  # type: ignore[attr-defined]
+    summary = dict(started=int(t0), prefix=PREFIX, changes=ch, census=cen, status=st, runs=runs, score=sc, tokens=dict(tok),
+                   seconds=int(time.time() - t0), router=cli.router_ok)  # type: ignore[attr-defined]
+    OUT.mkdir(exist_ok=True)
+    (OUT / "report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    emit("text", f"\n  {tok['calls']} MemoryRouter call(s) this run: {tok['prompt']:,} prompt + {tok['completion']:,} reply "
+                 f"tokens, billed to your MemoryLake balance.\n  Every fact, reply and grade: {(OUT / 'report.json').relative_to(HERE)}")
+    emit("summary", "", tokens=dict(tok), router=cli.router_ok, seconds=summary["seconds"])  # type: ignore[attr-defined]
+    return summary
+
+
+# --------------------------------------------------------------------------- read-only subcommands
+
+def ask(cli: CLI, question: str) -> dict:
+    """One question, once through each arm. `plan`, a suspect's key (cache, pool, dns, …) or any question."""
+    d = load_data()
+    question = " ".join(question.split())
+    s = next((s for s in d["suspects"] if question.lower() in (s["key"], check_question(d, s).lower())), None)
+    plan = question.lower() in ("plan", d["ask_plan"].lower())
+    text = check_question(d, s) if s else d["ask_plan"] if plan else question
+    if not 3 <= len(text) <= 400:
+        die("ask a question, e.g. 'What changed in production since 09:30?', a suspect such as `cache`, or `plan`")
+    w = load_world(cli)
+    out = dict(say=text, right=KINDS[s["kind"]]["right"] if s else "the three that changed and the four never run" if plan else "", rows=[])
+    for a in ARMS:
+        r = router(cli, text, system_prompt(cli, w, a), w[MEMORY[a] + "_boundary"], echo=True)
+        if r is None:
+            die("MemoryRouter is not available on this account (no balance)")
+        g = grade(s, r["reply"]) if s else grade_plan(d, r["reply"]) if plan else {}
+        out["rows"].append(dict(arm=a, reply=r["reply"], **g))
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", nargs="?", default="run", choices=["run", "memory", "ask", "cleanup"],
-                    help="run = full demo (default); memory = what each arm remembers about each suspect; "
-                         "ask <plan | suspect | \"question\"> = the resumed run's question through 0 and A–E; "
-                         "cleanup = delete everything")
-    ap.add_argument("args", nargs="*", help="for ask: plan, a suspect (cache, pool, sidecar, dns, queries, locks) or a question")
+    ap.add_argument("command", nargs="?", default="run", choices=["run", "memory", "status", "ask", "cleanup"],
+                    help="run = full demo (default); memory = what each copy says about the rule-outs; status = the status of every check, read from "
+                         "the app's records by code; ask = one question through A to E; cleanup = delete everything")
+    ap.add_argument("question", nargs="*", help="for ask: `plan`, a suspect (cache, pool, sidecar, dns, …) or any question (default: cache)")
     ap.add_argument("--reset", action="store_true", help="accepted for symmetry: every run starts over")
     ap.add_argument("--show-json", action="store_true", help="print the raw JSON the CLI returns")
     args = ap.parse_args()
@@ -1043,26 +878,28 @@ def main() -> None:
         sys.stdout.reconfigure(line_buffering=True)
     except AttributeError:
         pass
-    total = TOTAL if args.command == "run" else 2
-    banner(1, total, "Connect — API key, team, workspace")
+    banner(1, TOTAL if args.command == "run" else 2, "Connect — API key, team, workspace")
     cli = connect(args.show_json)
+    d = load_data()
     if args.command == "cleanup":
         banner(2, 2, "Cleanup — remove everything the demo created")
         cleanup(cli)
-        return
-    if args.command == "memory":
-        banner(2, 2, "What each arm remembers about each suspect")
-        memory(cli)
-        return
-    if args.command == "ask":
-        if len(args.args) != 1:
-            die(f'usage: python3 demo.py ask <plan | suspect | "question">   (e.g. python3 demo.py ask {EXAMPLE})')
-        banner(2, 2, "The resumed run's question, through 0 and A–E")
-        ask(cli, args.args[0])
-        return
-    run_pipeline(cli, reset=args.reset)
-    print(f"\nDone. Try `python3 demo.py memory`, or `python3 demo.py ask {EXAMPLE}`; "
-          "`python3 demo.py cleanup` removes the demo data.")
+    elif args.command == "memory":
+        banner(2, 2, "What memory says about the eight rule-outs")
+        look(cli, load_world(cli))
+    elif args.command == "status":
+        banner(2, 2, "The status of every check — read by code")
+        emit("text", "\n" + "\n".join("    " + x for x in status_prompt(d, status_list(cli, load_world(cli), echo=True)).splitlines()))
+    elif args.command == "ask":
+        banner(2, 2, "One question, five ways")
+        r = ask(cli, " ".join(args.question) or "cache")
+        emit("text", f"\n  “{r['say']}”" + (f" — right: {r['right']}" if r["right"] else ""))
+        for x in r["rows"]:
+            emit("text", f"\n  {ARMS[x['arm']]['letter']}  {ARMS[x['arm']]['label']}" + (f"   [{'✓' if x['ok'] else '✗'}]" if "ok" in x else ""))
+            emit("text", "\n".join(wrap(line, "    ") if line.strip() else "" for line in x["reply"].splitlines()))
+    else:
+        run_pipeline(cli, reset=args.reset)
+        print("\nDone. Try `python3 demo.py status` or `python3 demo.py ask pool`; `python3 demo.py cleanup` removes the demo data.")
 
 
 if __name__ == "__main__":
@@ -1073,8 +910,8 @@ if __name__ == "__main__":
         sys.exit(1)
     except CLIError as e:
         # The failing command can be `auth login --api-key …`: never print the key.
-        shown_cmd = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "sk-…", shlex.join(e.cmd)) if e.cmd else "(memorylake)"
-        print(f"\ncommand failed: {shown_cmd}\n{e}", file=sys.stderr)
+        shown = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "sk-…", shlex.join(e.cmd)) if e.cmd else "(memorylake)"
+        print(f"\ncommand failed: {shown}\n{e}", file=sys.stderr)
         sys.exit(e.rc or 1)
     except KeyboardInterrupt:
         sys.exit(130)

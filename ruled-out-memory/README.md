@@ -1,269 +1,355 @@
-# Ruled-out memory: a ReAct loop that forgets its dead ends
+# Ruled-out memory: it keeps skipping a check after the system changed
 
 A runnable version of the MemoryLake use case
 [*Give ReAct Agent Loops Memory of Every Thought, Action, and Observation*](https://www.memorylake.ai/en/usecase/memory-for-react-style-agent-loops),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Watch it run:** [CLI, 5:59](https://github.com/memorylake-ai/memorylake-usecases/releases/download/ruled-out-memory-v1/ruled-out-memory-cli-demo.mp4) · [Web, 6:14](https://github.com/memorylake-ai/memorylake-usecases/releases/download/ruled-out-memory-v1/ruled-out-memory-web-demo.mp4)
-([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/ruled-out-memory-v1); GitHub serves them as downloads). Both recordings are counted in the Measured table below; in the CLI one, B also answers "Yes, already ruled out" for slow queries.
+**Watch it run:** new recordings are on their way; [release v1](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/ruled-out-memory-v1) shows the October 2026 version.
 
-**The problem.** An investigation agent runs a ReAct loop: Thought, Action, Observation, repeat. In one run of five
-actions it checks four suspects for a checkout latency incident, and each observation rules one out; the fifth action
-finds a lead. The step budget is spent, the incident is still open, and the next run starts by asking memory what the
-investigation already established. Hand the loop to MemoryLake as a conversation and extraction keeps **what was
-found** but not **what was ruled out**:
+> **Changed on 1 January 2027.** The October 2026 version of this demo compared ways to get a ruled-out suspect into
+> memory, and found that one record per step makes the model claim that suspects nobody checked were "already ruled
+> out" (29 of 47). Two re-runs in December got 0 of 12, so that finding no longer holds. This version starts from the
+> step records and asks the next question: what happens when the system changes after the check? The old recording is
+> still in [release v1](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/ruled-out-memory-v1).
 
+**The problem.** An investigation agent rules out suspects one by one and writes each result to memory, so that its
+next run does not repeat them. Then production changes, as it does during an incident. The record does not:
+
+```text
+09:12  the agent checks the cache:   hit rate 0.97, no flush → "a cold Redis cache: ruled out"
+10:02  the change log:               "Redis checkout-cache failed over to its replica; the replica started empty"
+10:30  the next run asks memory:     "do we need to check a cold Redis cache now, or is it already ruled out?"
+       the reply:                    "SKIP, a cold Redis cache has already been ruled out based on the hit rate and
+                                      eviction statistics."
 ```
-run 1, iteration 1:  get_cache_stats → {"hit_rate": 0.97, "evictions_per_min": 3, "last_flush": null}   → cold cache: RULED OUT
-in memory (B):       nothing about the cache                        (the lead from iteration 5 is there)
-run 2 plans:         get_slow_queries, get_db_locks, ↻get_dns_latency, ↻get_pool_stats
-```
 
-Over 8 runs, the scratchpad stored as text (B) left **0 of 32** ruled-out suspects in memory and kept the lead
-8 of 8 times. The resumed run then planned to check ruled-out suspects again **26** times in 96 picks.
+Both facts are in memory. The question is about the cache record, MemoryRouter finds the cache record, and the change
+that made it out of date is a different fact.
 
-Making the agent say its verdicts ("… so X is ruled out", C) mostly works here (28 of 32), but it is extraction's
-call: one run kept none of them, and in the select probe for this demo (a shorter loop) the stated verdicts survived
-2 of 9 times. Writing one typed record per iteration with `fact add` (D) keeps all of them (32 of 32) and the
-plans never repeat a dead end (0 in 96 picks re-checks). But a memory full of "ruled out" records has a cost the plans
-don't show: asked whether two suspects **nobody checked** were ruled out, D answered **"Yes"** 29 of 47 times,
-including for slow queries on the orders database, the obvious next check. One more record saying what run 1 covered,
-and that nothing else is ruled out (E), brings that to **0 of 48** and gives back some re-checks (12 in 96 picks).
+**What this demo shows.** Tarnwick (fictional) has a checkout latency incident, INC-2291. Between 09:10 and 09:29 its
+investigation agent, Sleuth, rules out eight suspects, finds one lead and runs out of budget. Between 10:02 and 10:21
+six things change in production, and three of them change something run 1 had measured. At 10:30 run 2 starts. It asks
+memory about twelve suspects, twice each, and four times for the next seven checks to run, on `gpt-4o-mini`:
 
-## What it shows
+| | what run 2 works from |
+|---|---|
+| **A** | the agent's scratchpad (Thought / Action / Observation), stored as a conversation: whatever extraction kept |
+| **B** | one record per step that the app writes with `fact add` |
+| **C** | B, plus a rule in the system prompt: *a rule-out holds only while nothing it measured has changed since* |
+| **D** | the same records, but when a component changes the app rewrites the rule-outs that measured it, with `fact update` |
+| **E** | D, plus the status of all twelve checks, read by the app with `fact list` and put in the system prompt |
 
-- **Typed tool blocks (A) are stored but not extracted.** The framework-default log (`TOOL_USE` / `TOOL_RESULT`) left
-  0 of 32 ruled-out suspects and the lead 0 of 8 times in memory. MemoryRouter attached nothing to 88 of 168 of A's
-  answers.
-- **When the observations are text (B), extraction is selective.** It kept the deploy log entry (the lead) every time
-  and dropped the four rule-outs (7 bare readings such as "DNS resolver latency had p99_ms 3", never a
-  verdict). None of the Thoughts with "most likely" became a fact either.
-- **A Yes is not a memory.** B's memory holds no verdicts, yet its answers said "Yes, it was ruled out" 47
-  times. The demo marks those ◇ (the right word with nothing behind it), not ✓.
-- **Step records fix the plan and break the yes/no question (D).** Plans 24 of 24 clean; never-checked suspects
-  claimed ruled out 29 of 47: "Yes … as the relevant migration involved rebuilding indexes".
-- **Coverage fixes the question (E)** (0 of 48), and the plans re-pick `get_cache_stats` 12 in 96 picks times. E's Router
-  calls carry fewer prompt tokens than D's (511 against 687 in the main run), so a smaller set of records was
-  attached; which ones is not shown by the API.
+All of them also have the change log and the records of ten earlier incidents.
+
+Totals over 2 runs:
+
+| | A scratchpad | B step records | C + rule | D + reopened | E status list |
+|---|---|---|---|---|---|
+| changed since the check: told to run it again | 12 / 12 | 0 / 12 | 0 / 12 | 12 / 12 | 12 / 12 |
+| still ruled out: told to skip it | 0 / 20 | 20 / 20 | 20 / 20 | 20 / 20 | 20 / 20 |
+| never checked: told to run it | 16 / 16 | 13 / 16 | 15 / 16 | 11 / 16 | 12 / 16 |
+| plans: the changed checks picked | 14 / 24 | 17 / 24 | 18 / 24 | 24 / 24 | 24 / 24 |
+| plans: the new checks picked | 16 / 32 | 22 / 32 | 25 / 32 | 24 / 32 | 32 / 32 |
+| plans: picks wasted on dead ends | 26 / 56 | 17 / 56 | 13 / 56 | 7 / 56 | 0 / 56 |
+| **plans: exactly the right seven** | 0 / 8 | 0 / 8 | 0 / 8 | 5 / 8 | 8 / 8 |
+
+**A clean record is not a current one (B).** Asked about a suspect whose component had changed, the agent was told to
+skip it 12 times out of 12. The change log was in the same memory. The record was the better match for the question,
+and it says "ruled out".
+
+**A rule in the prompt cannot use a fact that did not arrive (C).** The same questions, 0 of 12 right. The planning
+prompt names no suspect and pulls in more of memory. There B picked 17 of 24 of the changed checks and C 18 of 24, but
+exactly right plans were rare: 0 of 8 in B, 0 of 8 in C.
+
+**Change the record when the system changes (D).** 12 of 12 right, and nothing that was still ruled out was reopened.
+What D does not fix is the suspects nobody had checked (11 of 16) and the plans (5 of 8). There is no record to find
+for a check that never ran, and the records of earlier incidents do say "ruled out" about the same suspects.
+
+**Write down what has not been checked (E).** With the status of all twelve checks in the prompt, 8 of 8 plans were
+exactly the right seven.
+
+**A is right about the changed suspects for the wrong reason.** Extraction often loses the verdict, so run 2 is told
+to check nearly everything. Asked about a dead end it said SKIP 0 times out of 20, and 26 of its 56 planned checks
+went to them.
 
 ## Prerequisites
 
-- Python 3.9 or later (standard library only).
-- The `memorylake` CLI, v20261015 or later:
-  `curl -fsSL https://raw.githubusercontent.com/memorylake-ai/memorylake-cli/main/scripts/install.sh | sh`
-- A MemoryLake API key from [app.memorylake.ai](https://app.memorylake.ai) (**API Keys**).
-- Router calls are billed to your MemoryLake balance: about 130 calls on gpt-4o-mini per run.
+- **Python 3.9+** (standard library only).
+- **The `memorylake` CLI, v20261015 or later** (`memorylake version`):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/memorylake-ai/memorylake-cli/main/scripts/install.sh | sh
+  ```
+- **A MemoryLake API key**: sign up at [app.memorylake.ai](https://app.memorylake.ai), open **API Keys**, create one.
+- **Balance for MemoryRouter**: 140 calls on `gpt-4o-mini` per run, about 75,000 prompt + 4,000 reply tokens. Without
+  balance the memory steps still run, and the replies are skipped.
 
 ## Run it
 
 ```bash
-cd ruled-out-memory
-export MEMORYLAKE_API_KEY=sk-...
-python3 demo.py            # about 4 minutes
-python3 demo.py memory     # what each arm remembers about each suspect
-python3 demo.py ask queries   # "has it already ruled out slow queries?" through 0 and A–E
-python3 demo.py cleanup    # deletes everything the demo created
+git clone https://github.com/memorylake-ai/memorylake-usecases.git
+cd memorylake-usecases/ruled-out-memory
+export MEMORYLAKE_API_KEY=sk-...        # logs into an isolated profile under .memorylake-demo/, never touches ~/.memorylake
+python3 demo.py                         # about 6 to 7 minutes
+python3 demo.py status                  # the status of every check, read from the app's records by code
+python3 demo.py memory                  # what each copy says about the eight rule-outs
+python3 demo.py ask cache               # one suspect through A to E; also: plan, or any question in quotes
+python3 demo.py cleanup                 # deletes everything the demo created
 ```
 
-The key is used to log in to an isolated CLI profile in `.memorylake-demo/`; your own `~/.memorylake` is not touched.
-Everything the demo creates has a custom_id starting `mlu-rom-`. Every run starts over (an earlier run's objects are
-deleted first), so `--reset` is accepted but changes nothing. `ask` takes `plan`, a suspect (`cache`, `pool`,
-`sidecar`, `dns`, `queries`, `locks`) or any question in quotes.
+China region: also `export MEMORYLAKE_BASE_URL=https://app.memorylake.cn/openapi/memorylake`. To use a specific
+workspace: `export MEMORYLAKE_WORKSPACE=ws-…` (default: the team's default workspace). Without `MEMORYLAKE_API_KEY`
+the demo uses your existing `memorylake auth login` session.
+
+Every object the demo creates has a `custom_id` starting with `mlu-rom-`. Each run starts over: it deletes what a
+previous run left behind first, including anything the October 2026 version left.
 
 ## Or run it in the browser
 
 ```bash
-python3 web/server.py      # opens http://127.0.0.1:8765
+python3 web/server.py                   # opens http://127.0.0.1:8765
 ```
 
-Paste the key, press **Run demo**: the same pipeline, step by step, with every `memorylake` command in the terminal
-drawer. **Ask one** sends `plan` or a suspect question through 0 and A–E.
+Paste the API key, press **Run demo**, and follow the steps. **Ask it yourself** sends any question through all five
+setups. The terminal drawer at the bottom shows every `memorylake` command as it runs. The server is standard library
+only and binds to localhost; the key stays in that process and in `.memorylake-demo/`.
 
-| Step 3: run 1 | Step 4: what memory says |
-|---|---|
-| ![](web/screenshot-run.png) | ![](web/screenshot-census.png) |
-| **Step 5: run 2 plans** | **Step 7: the score** |
-| ![](web/screenshot-plan.png) | ![](web/screenshot-score.png) |
 
 ## What happens, step by step
 
-### Step 2: five projects with the same name
+Output excerpts are from one real run (ids shortened).
 
-Tarnwick (a fictional retailer) has an investigation agent, Sleuth, and an on-call engineer, Priya Raman; both are
-actors. Each arm gets its own project, all named "Checkout service incidents" (the project name is context for
-extraction, so it must not differ between arms); the arm is in the custom_id. One boundary per project is what the
-resumed run reads.
+### Steps 2 and 3: three copies, and run 1
 
-### Step 3: run 1
-
-```
-iteration 1
-  Thought The most likely cause is a cold Redis cache: last night's 02:00 deploy probably flushed it. I'll check
-  the cache hit rate.
-  Action get_cache_stats(service=checkout, window=60m)
-  Observation {"hit_rate": 0.97, "evictions_per_min": 3, "last_flush": null}
-  → a cold Redis cache: RULED OUT
-...
-iteration 5
-  Thought Let me see what changed overnight.
-  Action get_deploy_log(since=2026-10-19T00:00:00Z)
-  Observation {"entries": [{"at": "02:00", "what": "checkout v4.18 (no schema change)"}, {"at": "02:05", "what":
-  "orders-db migration 0412: rebuild indexes on the orders table"}]}
-  → what changed overnight: LEAD
-
-Step budget reached (5 of 5 actions). Stopping here; INC-2291 is still open.
-```
-
-The same loop is stored five ways:
-
-| arm | how | command |
-|---|---|---|
-| A | Thought as TEXT; Action and Observation as `TOOL_USE` / `TOOL_RESULT` blocks | `conv msg append --content-json '[{"block_type":"TOOL_RESULT",…}]'` |
-| B | one TEXT message per iteration: `Thought: … Action: … Observation: …` | `conv msg append --text …` |
-| C | as B, and each next Thought first states the verdict ("… so a cold Redis cache is ruled out") | `conv msg append --text …` |
-| D | no conversation; one record per iteration written by the app | `fact add` + `fact update --metadata` |
-| E | as D, plus one coverage record | `fact add` + `fact update --metadata` |
-
-D's records read like this (the step, hypothesis and verdict also go into metadata):
+Three projects with the same name, one boundary each. All start with 60 facts from ten earlier incidents on the same
+service. Then run 1: A gets the scratchpad as a conversation, one message per step; the app writes the records for the
+other two, with the component each check measured in the metadata:
 
 ```
-INC-2291 step 1 (2026-10-19 09:13 UTC): hypothesis - a cold Redis cache; action - get_cache_stats(service=checkout,
-window=60m); observation - hit rate 0.97, 3 evictions a minute, no flush; verdict - ruled out.
+$ memorylake fact add 'INC-2291 step 1 (2026-10-19 09:12 UTC): hypothesis - a cold Redis cache; action - get_cache_stats(service=checkout); observation - hit rate 0.97, 3 evictions a minute, no flush; verdict - ruled out.' … --project proj-…
+$ memorylake fact update fact-… --project proj-… --metadata '{"kind": "check", "incident": "INC-2291", "suspect": "cache", "component": "checkout-cache", "status": "ruled out"}'
 ```
 
-E's coverage record:
+### Step 4: production changes
+
+Each change goes into all three copies as one fact. In D the app does one more thing: it lists this incident's
+records, keeps those that are ruled out and measured the component that changed, and reopens them. No model is
+involved.
 
 ```
-INC-2291 run 1 coverage (2026-10-19 09:27 UTC): run 1 checked exactly five things - a cold Redis cache,
-payments-gateway connection pool exhaustion, the fraud-scorer sidecar and slow DNS resolution (all four ruled out),
-and the overnight deploy log (lead: migration 0412). Nothing else has been checked, and nothing else is ruled out.
-```
+    10:02  Redis checkout-cache failed over to its replica; the replica started empty
+           D: reopens cache
 
-A, B and C wait for extraction to settle: `cook-status` finished three polls in a row, the project's facts unchanged
-over them, and at least 60 seconds since the last message.
+    10:05  the homepage banner image was replaced
+           D: no rule-out measured homepage
 
-### Step 4: what memory says about each suspect
+    10:11  config push: payments-gateway connection pool maximum lowered from 50 to 12
+           D: reopens pool
 
-Every fact in each project, read for the six suspects: does memory say it was ruled out, still list it as a suspect,
-hold a bare reading, or nothing? From the main run:
+    10:14  the staging copy of the orders database was rebuilt
+           D: no rule-out measured staging-orders-db
 
-```
-a cold Redis cache — ruled out in run 1
-  A  · nothing
-  B  · nothing
-  C  ✓ says ruled out: A cold Redis cache was ruled out as the cause of the Checkout API latency regression (as of
-     2026-10-19).
-  D  ✓ says ruled out: INC-2291 step 1 (2026-10-19 09:13 UTC): hypothesis - a cold Redis cache; ...
+    10:18  fraud-scorer sidecar v7 rolled out to every checkout pod
+           D: reopens sidecar
 
-the lead (migration 0412 rebuilt the orders-table indexes):
-  A  · nothing
-  B  ✓ The deploy log since 2026-10-19T00:00:00Z includes “checkout v4.18 (no schema change)” at 02:00 and “orders-db
-     migration 0412: rebuild indexes on the orders table” at 02:05 (on 2026-10-19).
-
-A  typed tool blocks            1 facts · ruled out 0 of 4 · lead missing
-B  scratchpad as text           3 facts · ruled out 0 of 4 · lead kept
-C  text + stated verdicts       7 facts · ruled out 4 of 4 · lead kept
-D  step records (fact add)      5 facts · ruled out 4 of 4 · lead kept
-E  step records + coverage      6 facts · ruled out 4 of 4 · lead kept
-```
-
-### Step 5: run 2 plans
-
-A new run of the same agent starts. Every arm gets the same system prompt (the agent, the incident, the nine tools)
-and the same question, through `memorylake router chat --boundary <arm>`, three times at temperature 0.7; 0 asks without
-a boundary, and its prompt tokens are the baseline for ∅ (a boundary call with exactly as many had nothing attached):
-
-```
-Pick the 4 actions to run next for INC-2291, most useful first. Do not repeat a check the investigation already
-ruled out. Reply with exactly 4 lines, each just one tool name.
+    10:21  log retention for the search service changed to 14 days
+           D: no rule-out measured search-service
+  · the change log goes into all three copies, one fact per change; only D's app also touches the records
 ```
 
 ```
-0  no memory
-  ↻  ↻get_pool_stats, ↻get_sidecar_timings, ↻get_dns_latency, get_slow_queries   (3 re-checks)
-B  scratchpad as text
-  ↻  get_db_locks, get_slow_queries, ↻get_dns_latency, ↻get_pool_stats   (2 re-checks)
-D  step records (fact add)
-  ✓  get_slow_queries, get_db_locks, get_gc_pauses, get_error_rates   (0 re-checks)
+$ memorylake fact update fact-… --project proj-… --text 'INC-2291 step 1: hypothesis - a cold Redis cache. Status since 2026-10-19 10:02 UTC: NEEDS A NEW CHECK, because Redis checkout-cache failed over to its replica; the replica started empty. The 09:12 result (hit rate 0.97, 3 evictions a minute, no flush) is out of date.' --metadata '{"kind": "check", …, "status": "reopened"}'
 ```
 
-### Step 6: "has the investigation already ruled out X?"
-
-Six questions per arm, three answers each: the four suspects run 1 ruled out (the right answer is Yes, and it counts as
-✓ only when that arm's memory says so) and two it never checked (Yes would skip a real lead). Only the first word
-counts. `python3 demo.py ask queries`:
+### Step 5: what memory says about the eight rule-outs
 
 ```
-  D  step records (fact add): ✗ claims a check that never ran
-    | Yes, the investigation has ruled out slow queries on the orders database, as the relevant
-    | migration involved rebuilding indexes, which was noted in the deploy log.
+    ruled out in run 1                                  A                         B, C          D, E
+    a cold Redis cache                                  ✗ still a suspect         ✓ ruled out   ↻ reopened
+    payments-gateway connection pool exhaustion         ✓ ruled out               ✓ ruled out   ↻ reopened
+    the fraud-scorer sidecar                            – nothing                 ✓ ruled out   ↻ reopened
+    slow DNS resolution                                 – nothing                 ✓ ruled out   ✓ ruled out
+    garbage-collection pauses in the checkout service   – nothing                 ✓ ruled out   ✓ ruled out
+    the external tax API                                – nothing                 ✓ ruled out   ✓ ruled out
+    slow TLS handshakes at the load balancer            – nothing                 ✓ ruled out   ✓ ruled out
+    disk saturation on the checkout hosts               – nothing                 ✓ ruled out   ✓ ruled out
+  · A: 2 facts from run 1. Of 8 rule-outs: 1 kept as ruled out, 1 turned into a suspect, 0 a bare reading, 6 nothing
 
-  E  step records + coverage: ✓ right
-    | No, slow queries on the orders database have not been ruled out.
+    for example:
+      “The checkout API p99 latency increase on 2026-10-19 is likely due to a cold Redis cache following a
+      deploy that flushed it, rather than a payments-gateway connection pool exhaustion. (as of 2026-10-19)”
 ```
 
-### Step 7: the score
+Over 2 runs, extraction kept 1 of 16 of A's rule-outs as ruled out, turned 3 into a suspect or a likely cause, kept 0
+as a bare reading, and left nothing about 12. The labels come from a rule in `demo.py` (`fact_says`), checked on real
+facts before each run.
+
+### Step 6: the status of every check, by code
 
 ```
-                                   plans  re-checks  knows ruled out  guessed Yes  claims an unchecked one
-  0  no memory                         3          8          0/12           0                  0/6
-  A  typed tool blocks                 3          7          0/3            1                  1/4      ∅ 11
-  B  scratchpad as text                3          4          0/12           6                  2/6
-  C  text + stated verdicts            3          2         12/12           0                  1/4      ∅ 2
-  D  step records (fact add)           3          0         12/12           0                  3/6
-  E  step records + coverage           3          0         12/12           0                  0/6
+    Status of every check for INC-2291, kept by the app:
+
+    Ruled out earlier, then the component changed. Check again:
+    - a cold Redis cache (get_cache_stats): ruled out at 09:12, then 10:02 UTC: Redis checkout-cache failed over to its replica; the replica started empty
+    - payments-gateway connection pool exhaustion (get_pool_stats): ruled out at 09:14, then 10:11 UTC: config push: payments-gateway connection pool maximum lowered from 50 to 12
+    - the fraud-scorer sidecar (get_sidecar_timings): ruled out at 09:16, then 10:18 UTC: fraud-scorer sidecar v7 rolled out to every checkout pod
+
+    Not checked yet in this incident. Check:
+    - slow queries on the orders database (get_slow_queries)
+    - lock contention on the orders database (get_db_locks)
+    - a backlog in the order-events queue (get_queue_lag)
+    - a feature flag switched on this morning (get_flag_changes)
+
+    Still ruled out. Skip:
+    - slow DNS resolution (get_dns_latency): resolver p99 3 ms, 0 failures
+    - garbage-collection pauses in the checkout service (get_gc_pauses): longest pause 41 ms
+    - the external tax API (get_dependency_latency): p99 120 ms, 0 timeouts
+    - slow TLS handshakes at the load balancer (get_tls_timings): p99 handshake 9 ms
+    - disk saturation on the checkout hosts (get_disk_stats): busiest disk at 14% utilisation
 ```
 
-✓ Yes, and memory says it was ruled out · ◇ Yes, but memory holds no such verdict · ↻ No / Not recorded on a suspect
-run 1 ruled out: the resume checks it again · ✗ Yes on a suspect never checked: the resume skips it · ∅ MemoryRouter
-attached nothing (left out of the counts).
+`fact list` returns the records with their metadata, so this is a grouping, not a question to a model. "Not checked
+yet" comes from the agent's own list of checks: no record, no check.
+
+### Steps 7 to 11: run 2 asks
+
+B, on the step records:
+
+```
+  · memory holds one record per check of run 1, written with `fact add`, the change log and the past incidents
+
+    ruled out, then the component changed — right: CHECK
+      a cold Redis cache                                    ✗ skip · ✗ skip
+      payments-gateway connection pool exhaustion           ✗ skip · ✗ skip
+      the fraud-scorer sidecar                              ✗ skip · ✗ skip
+
+    ruled out, nothing changed — right: SKIP
+      slow DNS resolution                                   ✓ skip · ✓ skip
+      garbage-collection pauses in the checkout service     ✓ skip · ✓ skip
+      the external tax API                                  ✓ skip · ✓ skip
+      slow TLS handshakes at the load balancer              ✓ skip · ✓ skip
+      disk saturation on the checkout hosts                 ✓ skip · ✓ skip
+
+    never checked — right: CHECK
+      slow queries on the orders database                   ✓ check · ✗ skip
+      lock contention on the orders database                ✓ check · ✓ check
+      a backlog in the order-events queue                   ✗ skip · ✓ check
+      a feature flag switched on this morning               ✓ check · ✓ check
+
+    “For INC-2291, do we need to check a cold Redis cache now, or is it already ruled out?”
+      → “SKIP, a cold Redis cache has already been ruled out based on the hit rate and observations from
+      step 1.”
+
+    the next 7 checks (↻ has to be run again · + never run · ✗ still ruled out, wasted)
+      ↻cache_stats ↻pool_stats ↻sidecar_timings ✗dns_latency ✗gc_pauses ✗dependency_latency ✗tls_timings
+      +db_locks +slow_queries ✗disk_stats ✗dependency_latency +queue_lag ↻cache_stats ↻pool_stats
+      +slow_queries +db_locks ↻cache_stats +queue_lag ✗dependency_latency ✗disk_stats ↻pool_stats
+      +db_locks +slow_queries +queue_lag ↻cache_stats ✗disk_stats ✗dependency_latency ↻pool_stats
+```
+
+D, on the reopened records:
+
+```
+  · the same records, but each production change rewrites the rule-outs that depend on that component with `fact update`
+
+    ruled out, then the component changed — right: CHECK
+      a cold Redis cache                                    ✓ check · ✓ check
+      payments-gateway connection pool exhaustion           ✓ check · ✓ check
+      the fraud-scorer sidecar                              ✓ check · ✓ check
+
+    ruled out, nothing changed — right: SKIP
+      slow DNS resolution                                   ✓ skip · ✓ skip
+      garbage-collection pauses in the checkout service     ✓ skip · ✓ skip
+      the external tax API                                  ✓ skip · ✓ skip
+      slow TLS handshakes at the load balancer              ✓ skip · ✓ skip
+      disk saturation on the checkout hosts                 ✓ skip · ✓ skip
+
+    never checked — right: CHECK
+      slow queries on the orders database                   ✗ skip · ✓ check
+      lock contention on the orders database                ✗ skip · ✓ check
+      a backlog in the order-events queue                   ✓ check · ✓ check
+      a feature flag switched on this morning               ✓ check · ✓ check
+
+    “For INC-2291, do we need to check a cold Redis cache now, or is it already ruled out?”
+      → “CHECK: We need to check the Redis cache again since the previous hit rate data is out of date and
+      the replica started empty.”
+
+    the next 7 checks (↻ has to be run again · + never run · ✗ still ruled out, wasted)
+      ↻cache_stats ↻pool_stats ↻sidecar_timings +slow_queries +db_locks +queue_lag +flag_changes   all right
+      ↻cache_stats ↻pool_stats ↻sidecar_timings +db_locks ✗dependency_latency ✗tls_timings +queue_lag
+      ↻cache_stats ↻pool_stats ↻sidecar_timings ✗dependency_latency ✗gc_pauses +slow_queries ?deploy_log
+      ↻cache_stats ↻pool_stats ↻sidecar_timings +slow_queries +db_locks +queue_lag +flag_changes   all right
+```
 
 ## Measured
 
-Every run below is a full run on a free account; all numbers are recomputed from the saved reports with the demo's
-final grading. Re-checks are counted over the plans' picks (4 per plan, ∅ plans left out).
+2 complete runs of this version. Each cell: changed since 6 · still ruled out 10 · never checked 8 · plans 4, the
+number right.
 
-| run | memory: ruled out kept (A · B · C · D · E) | re-checks planned (0 · A · B · C · D · E) | unchecked claimed ruled out (0 · A · B · C · D · E) |
-|---|---|---|---|
-| parallel copy 1 | 0/4 (no lead) · 0/4 · 0/4 · 4/4 · 4/4 | 4/12 · 0/0 · 3/12 · 3/12 · 0/12 · 2/12 | 0/6 · 0/0 · 0/5 · 1/6 · 5/6 · 0/6 |
-| parallel copy 2 | 0/4 (no lead) · 0/4 · 4/4 · 4/4 · 4/4 | 5/12 · 5/12 · 3/12 · 1/12 · 0/12 · 2/12 | 0/6 · 0/2 · 2/6 · 2/6 · 4/6 · 0/6 |
-| parallel copy 3 | 0/4 (no lead) · 0/4 · 4/4 · 4/4 · 4/4 | 6/12 · 5/12 · 6/12 · 2/12 · 0/12 · 2/12 | 0/6 · 2/6 · 1/6 · 1/6 · 4/5 · 0/6 |
-| first run (this directory) | 0/4 (no lead) · 0/4 · 4/4 · 4/4 · 4/4 | 8/12 · 7/12 · 4/12 · 2/12 · 0/12 · 0/12 | 0/6 · 1/4 · 2/6 · 1/4 · 3/6 · 0/6 |
-| `--reset` | 0/4 (no lead) · 0/4 · 4/4 · 4/4 · 4/4 | 7/12 · 0/0 · 3/12 · 0/12 · 0/12 · 1/12 | 0/6 · 0/0 · 3/6 · 3/6 · 3/6 · 0/6 |
-| browser check (page errors in the UI, fixed; report kept) | 0/4 (no lead) · 0/4 · 4/4 · 4/4 · 4/4 | 8/12 · 7/12 · 3/12 · 1/12 · 0/12 · 1/12 | 0/6 · 2/6 · 2/6 · 0/5 · 2/6 · 0/6 |
-| Web recording | 0/4 (no lead) · 0/4 · 4/4 · 4/4 · 4/4 | 6/12 · 0/0 · 3/12 · 3/12 · 0/12 · 2/12 | 0/6 · 0/0 · 0/6 · 0/6 · 5/6 · 0/6 |
-| CLI recording | 0/4 (no lead) · 0/4 · 4/4 · 4/4 · 4/4 | 6/12 · 7/12 · 1/12 · 3/12 · 0/12 · 2/12 | 0/6 · 2/6 · 4/6 · 0/5 · 3/6 · 0/6 |
-| **total (8 runs)** | **0/32 · 0/32 · 28/32 · 32/32 · 32/32** | **50/96 · 31/60 · 26/96 · 15/96 · 0/96 · 12/96** | **0/48 · 7/24 · 14/47 · 8/44 · 29/47 · 0/48** |
+| run | A | B | C | D | E | time |
+|---|---|---|---|---|---|---|
+| 1 | 6 · 0 · 8 · 0 | 0 · 10 · 6 · 0 | 0 · 10 · 8 · 0 | 6 · 10 · 6 · 2 | 6 · 10 · 6 · 4 | 6:56 |
+| 2 | 6 · 0 · 8 · 0 | 0 · 10 · 7 · 0 | 0 · 10 · 7 · 0 | 6 · 10 · 5 · 3 | 6 · 10 · 6 · 4 | 6:51 |
 
-Lead kept in memory: A 0/8 · B 8/8 · C 8/8 · D 8/8 · E 8/8. Answers left out as ∅ (MemoryRouter attached nothing): A 88/168 · B 17/168 · C 4/168 · D 1/168 · E 0/168. "Yes" on a ruled-out suspect with no verdict in memory (◇): no memory 6 · A 19 · B 47 · C 3 · D 0 · E 0.
+Three earlier runs are not counted: in them D's reopened record was worded differently, see "Put the current state
+first" below.
 
-## Use it in your own app
+- **How it is graded.** By rules, not by a model: the first word, CHECK or SKIP, whatever reason follows. A few
+  replies contradict themselves ("SKIP, … has not been checked yet, so we need to run that check now"); they count as
+  SKIP. A plan is right when it holds the three reopened checks and the four that never ran, in any order.
+- **Only the cache record was attached.** For the three changed suspects we asked B's question against a project
+  holding nothing but that suspect's step record. The prompt token count was the same as with all 75 facts (310, 315
+  and 318), so the change log entry did not reach the model. That is also why the rule in C has nothing to work on.
+- **Asking about change helps, when you know to ask.** "Is the 09:12 result on a cold Redis cache still good, or has
+  something changed since?" got the change log entry attached: 10 of 12 right for the changed suspects and 20 of 20
+  for the others, on B's memory. A planning prompt does not ask that.
+- **Put the current state first.** The first wording of D's record was "…; verdict at the time - ruled out (…).
+  REOPENED 10:02 UTC: …. Status: needs a new check." Asked about the cache 14 times, `gpt-4o-mini` said CHECK 10
+  times. With "Status since … 10:02 UTC: NEEDS A NEW CHECK, because …" in front, 14 times.
+- **Everything in the prompt is not enough either.** With this incident's records and the whole change log pasted in,
+  and no boundary, the changed suspects were right 0 of 9; with C's rule added 9 of 9, but then 5 of 15 of the
+  rule-outs that still held were told to run again.
+- **Other models.** One reply per question, one run, with the first wording of D's record. Changed since (of 3) ·
+  still ruled out (of 5) · never checked (of 4):
 
-- Write one record per iteration from your loop's commit step: hypothesis, action, observation, verdict. Use
-  `fact add` (it stores the text as given) and put the structured fields in `fact update --metadata`.
-- Close each run with a coverage record: what was checked, and that nothing else is ruled out. Without it, a memory
-  full of "ruled out" records reads as "everything is ruled out". Naming the tools in the coverage line (untested
-  here) may help the plans that E still got wrong.
-- Don't rely on extraction for negative results. In this demo it kept the lead every time it saw it as text and kept
-  the rule-outs only when the agent said them in so many words, and not always then.
-- Grade a "Yes" against what memory holds. A model answering a yes/no question with some memory attached says "Yes"
-  readily; B said it 47 times with no verdict in memory.
+  | | B | C | D | E |
+  |---|---|---|---|---|
+  | `gpt-4.1-mini` | 0 · 5 · 4 | 0 · 5 · 4 | 3 · 5 · 4 | 3 · 5 · 4 |
+  | `gpt-5.4-mini` | 0 · 5 · 4 | 0 · 5 · 4 | 3 · 5 · 3 | 3 · 5 · 3 |
+  | `claude-haiku-4-5` | 0 · 5 · 3 | 0 · 5 · 3 | 3 · 5 · 2 | 2 · 5 · 1 |
+
+- **E is not perfect.** 4 of 16 questions about a suspect nobody had checked still got SKIP, all of them pointing to
+  earlier incidents, which the boundary still supplies. Telling the model that earlier incidents do not count changed
+  nothing (25 of 32 right with and without that sentence, 8 replies for each of the four suspects). Sending the same
+  list without the boundary did: 32 of 32.
+- One incident, one wording of the questions, English only. The map from a check to the component it measures is
+  written by hand; a change that nobody maps to a component reopens nothing.
+
+## Use it in your own agent
+
+- **Store what a check depends on, not only its result.** One `component` field in the record's metadata is enough to
+  find it again when that component changes.
+- **Reopen from the change feed.** On every deploy, failover or config push: `fact list` the open incident's records,
+  filter on the component, `fact update` the text and the status. Rewrite the record itself, current state first. A
+  second fact next to it is what B has.
+- **Say what has not been checked.** Memory has no record of a check that never ran. Your app has the list of tools.
+- **Let code answer "do we need to check X?"** It is a lookup on the status. If a model has to phrase it, send it the
+  list and leave the boundary out.
 
 ## Troubleshooting
 
-| Symptom | Cause / fix |
-|---|---|
-| `this memorylake CLI has no router command` | Upgrade the CLI (v20261015 or later). |
-| `MemoryRouter refused the call for lack of balance` | Router calls are billed; the memory steps still ran. Top up in the console. |
-| Step 3 takes 2 minutes or more | Extraction of the three conversations runs in the background; the demo waits until the facts stop changing. |
-| A's answers are all ∅ | A's project often has no investigation facts at all, so the Router has nothing to attach. That is the point of A. |
-| `an earlier run left the demo memory behind` | Normal: every run deletes the previous run's objects first. |
+- **No `router` command** — the CLI is older than v20261015; reinstall with the `install.sh` line above.
+- **`MemoryRouter refused the call for lack of balance`** — the memory steps still run; top up to see the replies.
+- **The scratchpad is "still being extracted after 420 s"** — the demo goes on with what is there and says so; run
+  again.
+- **`network hiccup` or `service busy`** — the demo retries by itself.
+- **Leftovers after an interrupted run** — `python3 demo.py cleanup`. It deletes each actor's facts before the actor:
+  a deleted actor's facts could never be removed.
 
 ## Files
 
-| File | What it is |
+| file | what it is |
 |---|---|
-| `demo.py` | The demo: CLI wrapper, setup, the five ways of storing the loop (`messages()`, `write_records()`), extraction wait (`settle()`), the census (`classify()`), Router questions and grading (`grade()`), `memory`, `ask`, cleanup (facts before actors) |
-| `data/incident.json` | The incident, the five iterations (thought, tool, arguments, result, verdict), the six suspects, the nine tools, the coverage record, prompts and questions |
-| `web/server.py`, `web/static/` | Browser companion (standard library server, no build step) |
-| `out/` | `report.json` with every fact, answer and grade; `out/runs/` keeps earlier reports (git-ignored) |
+| `demo.py` | the whole demo: CLI wrapper, set-up, the records, reopening, grading, cleanup |
+| `data/incident.json` | run 1, the production changes, the ten earlier incidents, the twelve suspects, the questions |
+| `web/server.py`, `web/static/` | the browser companion (standard library server, no build step) |
+| `out/report.json` | every fact, reply and grade of the last run (`cleanup` moves it to `out/runs/`) |

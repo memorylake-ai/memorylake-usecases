@@ -4,59 +4,58 @@
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+  const code = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 
   const STEPS = [
     { n: 1, title: "Connect", sub: "API key, team, workspace", view: "connect" },
-    { n: 2, title: "Set up", sub: "five projects, one per arm", view: "setup" },
-    { n: 3, title: "Run 1", sub: "four ruled out, one lead", view: "run" },
-    { n: 4, title: "What memory says", sub: "each suspect, each arm", view: "census" },
-    { n: 5, title: "Run 2 plans", sub: "“pick the next 4 actions”", view: "plan" },
-    { n: 6, title: "Ruled out?", sub: "“has it ruled out X?”", view: "suspects" },
-    { n: 7, title: "Score", sub: "what the resume would do", view: "score" },
+    { n: 2, title: "Set up", sub: "three copies, ten past incidents", view: "setup" },
+    { n: 3, title: "Run 1", sub: "eight suspects ruled out", view: "run1" },
+    { n: 4, title: "Production changes", sub: "three hit a ruled-out suspect", view: "changes" },
+    { n: 5, title: "What memory says", sub: "rule-out by rule-out", view: "census" },
+    { n: 6, title: "Status, by code", sub: "from the app's records", view: "status" },
+    { n: 7, title: "A · scratchpad", sub: "what extraction kept", view: "scratchpad" },
+    { n: 8, title: "B · step records", sub: "one per check", view: "steps" },
+    { n: 9, title: "C · + rule in prompt", sub: "same memory as B", view: "rule" },
+    { n: 10, title: "D · reopened", sub: "a change rewrites the record", view: "reopened" },
+    { n: 11, title: "E · status list", sub: "the app puts it in the prompt", view: "statuslist" },
+    { n: 12, title: "Scoreboard", sub: "same questions, same model", view: "score" },
   ];
-  const fresh = () => ({ runSeen: false, stored: null, census: null, plans: {}, sus: {}, score: null, unavailable: null, summary: null });
+  // E's arm is called "status", like the step that builds its list: its view needs another name.
+  const ARM_KEYS = ["scratchpad", "steps", "rule", "reopened", "status"];
+  const viewOf = (a) => a === "status" ? "statuslist" : a;
+  const noArms = () => Object.fromEntries(ARM_KEYS.map((k) => [k, null]));
   const S = {
-    data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {}, world: null, ...fresh(),
-    tries: [], tq: "cache", termCount: 0, lastEvent: 0, caughtUp: false,
+    data: null, st: { connected: false, status: "idle" }, view: "connect", follow: true, stepStatus: {},
+    world: null, run1: null, changes: null, census: null, status: null, arms: noArms(),
+    score: null, unavailable: null, summary: null, tries: [], tryQ: "What changed in production since 09:30 UTC today?", termCount: 0, lastEvent: 0, caughtUp: false,
   };
-  const RUNS = () => S.data?.runs || 3;
-  const ALL = () => S.data?.all || ["none", "typed", "scratch", "stated", "records"];
-  const MEM = () => S.data?.memarms || ["typed", "scratch", "stated", "records"];
-  const ARM = (a) => (S.data?.arms || {})[a] || a;
-  const SH = (a) => (S.data?.short || {})[a] || a;
-  const SUS = () => S.data?.suspects || [];
-  const RULED = () => new Set(SUS().filter((s) => s.checked).map((s) => s.tool));
 
   function renderSteps() {
     const el = $("#steps");
     el.innerHTML = STEPS.map((s) => `<button class="step ${S.view === s.view ? "active" : ""} ${S.stepStatus[s.n] || ""}" data-view="${s.view}">
         <span class="n">${S.stepStatus[s.n] === "done" ? "✓" : s.n}</span><span class="t">${s.title}<small>${s.sub}</small></span></button>`).join("")
-      + `<button class="step tool ${S.view === "try" ? "active" : ""}" data-view="try"><span class="n">↻</span><span class="t">Ask one<small>through 0 and A–E</small></span></button>`;
+      + `<button class="step tool ${S.view === "ask" ? "active" : ""}" data-view="ask"><span class="n">?</span><span class="t">Ask it yourself<small>any question, five ways</small></span></button>`;
     el.querySelectorAll(".step").forEach((b) => b.addEventListener("click", () => { S.follow = false; show(b.dataset.view); }));
   }
   function show(view) { S.view = view; renderSteps(); renderStage(); }
   function renderStage() {
-    const r = { connect, setup, run: runView, census, plan: planView, suspects: susView, score, try: tryView }[S.view];
+    const r = { connect, setup, run1, changes, census, status: byCode, score, ask, ...Object.fromEntries(ARM_KEYS.map((k) => [viewOf(k), () => arm(k)])) }[S.view];
     $("#stage").innerHTML = r ? r() : ""; bindStage();
   }
   const empty = (h) => `<h1>${h}</h1><div class="empty">Run the demo first.</div>`;
   const waiting = (h) => `<h1>${h}</h1><div class="empty"><span class="pill busy"><span class="spinner"></span> working…</span></div>`;
   const unavailable = () => S.unavailable ? `<div class="card"><span class="pill err">MemoryRouter unavailable</span><p class="muted small">${esc(S.unavailable)}</p></div>` : "";
   const running = () => S.st.status === "running";
-  const MARKS = { ok: ["✓", "ok", "right"], guess: ["◇", "warn", "Yes, but memory holds no such verdict (a guess)"], recheck: ["↻", "bad", "the resume checks it again"], skip: ["✗", "bad", "claims a check that never ran"], other: ["?", "warn", "unclear"] };
-  const markOf = (r) => !r.verdict ? '<span class="mark">·</span>' : r.empty ? '<span class="mark empty" title="nothing attached">∅</span>'
-    : `<span class="mark ${MARKS[r.verdict][1]}" title="${MARKS[r.verdict][2]}">${MARKS[r.verdict][0]}</span>`;
-  const STATE = { ruled: "says ruled out", suspected: "still a suspect", reading: "a bare reading", mention: "mentioned", none: "nothing" };
 
   function connect() {
-    const st = S.st, d = S.data || {};
+    const st = S.st;
     const form = st.connected ? `
       <div class="card"><div class="row spread"><h2 style="margin:0">Connected</h2><span class="pill ok">● live</span></div>
         <dl class="kv" style="margin-top:12px"><dt>Team</dt><dd>${esc(st.team?.name)} <span class="muted">(${esc(st.team?.role)})</span></dd>
           <dt>Workspace</dt><dd>${esc(st.workspace?.name)} <span class="mono muted">${esc(st.workspace?.id)}</span></dd>
-          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.projects?.scratch)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
+          <dt>Memory</dt><dd>${S.world ? `<span class="mono">${esc(S.world.steps_boundary)}</span>` : '<span class="muted">not created yet</span>'}</dd></dl>
         <div class="row" style="margin-top:16px"><button class="btn primary" data-act="run" ${running() ? "disabled" : ""}>${S.world ? "Run again" : "Run the demo"}</button>
-          <span class="muted small">about 6 minutes (three conversations extracted, then ~130 Router calls) · everything it creates is prefixed <code>${esc(d.prefix || "mlu-rom")}-</code></span></div></div>` : `
+          <span class="muted small">about 7 to 8 minutes · everything it creates is prefixed <code>${esc(S.data?.prefix || "mlu-rom")}-</code></span></div></div>` : `
       <form class="card" id="connect-form">
         <label for="api-key">MemoryLake API key</label>
         <div class="field"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" required><button type="button" class="eye" data-act="eye">show</button></div>
@@ -65,111 +64,112 @@
         <label for="workspace">Workspace id <span class="faint">(optional)</span></label><input id="workspace" placeholder="ws-…">
         <div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="btn-connect">Connect</button>
           <span class="muted small">The key stays in this local process and in <code>.memorylake-demo/</code>.</span></div></form>`;
-    return `<h1>A ReAct loop rules out four suspects — and memory keeps only the lead</h1>
-      <p class="lead">${esc(d.org || "Tarnwick")} (a fictional retailer) has an investigation agent, ${esc(d.agent || "Sleuth")}, on incident ${esc(d.incident || "INC-2291")}: checkout p99 latency went from 300 ms to 4.1 s.
-      In one run of five actions the ReAct loop checks four suspects and each observation rules one out; the fifth finds a lead. The budget is spent, the incident is still open, and the next run asks memory what the investigation already established.
-      Five ways to store the same loop: A Thought as TEXT with tool blocks (the framework default) · B the scratchpad as TEXT · C the same with every verdict stated · D one typed step record per iteration (<code>fact add</code>) · E the same records plus one coverage record. It drives the <code>memorylake</code> CLI and MemoryRouter for real.</p>
+    return `<h1>It ruled out the cache at 09:12. At 10:02 the cache was emptied. It still says skip.</h1>
+      <p class="lead">An investigation agent rules out eight suspects for a latency incident and writes each one to memory. Then production changes. The next run asks memory what still needs checking, gets the old
+      “ruled out”, and skips it. This demo measures that, and what fixes it, driving the <code>memorylake</code> CLI for real.</p>
       <div class="connect">${form}
         <div class="card"><h2 style="margin-top:0">Before you start</h2><ol class="steps-list">
           <li><b>Get an API key.</b> Sign up at <a href="https://app.memorylake.ai" target="_blank" rel="noopener">app.memorylake.ai</a>, open <b>API Keys</b>, create one.</li>
           <li><b>CLI v20261015 or later</b> — <code>memorylake router</code> is new in that release.</li>
-          <li><b>Router calls are billed</b> to your MemoryLake balance: about 130 calls on gpt-4o-mini per run.</li></ol>
+          <li><b>Router calls are billed</b> to your MemoryLake balance: 140 calls on gpt-4o-mini per run.</li></ol>
           <p class="muted small" style="margin-bottom:0">Use case page: <a href="https://www.memorylake.ai/en/usecase/memory-for-react-style-agent-loops" target="_blank" rel="noopener">memorylake.ai › Memory for ReAct-style agent loops</a>
           · Source: <a href="https://github.com/memorylake-ai/memorylake-usecases" target="_blank" rel="noopener">memorylake-usecases</a></p></div></div>`;
   }
 
+  const letter = (k) => `${S.data?.arms?.[k]?.letter || ""} · ${S.data?.arms?.[k]?.label || k}`;
+  const hm = (iso) => iso.slice(11, 16);
+  const kindOf = (tool) => (S.data?.suspects || []).find((s) => s.tool === tool)?.kind;
+  const nameOf = (key) => (S.data?.suspects || []).find((s) => s.key === key)?.name || key;
+  const text = (s) => esc(String(s || "").replace(/\*\*/g, "")).replace(/\n+/g, "<br>");
+
   function setup() {
-    const w = S.world, d = S.data || {};
-    return `<h1>Five projects with the same name, one boundary each</h1>
-      <p class="lead">The project name is context for extraction, so every arm's project is called “${esc(d.project_name)}”; the arm is in the custom_id. Each boundary covers one project — that is all the resumed run reads.</p>
-      <div class="grid2"><div class="card"><dl class="kv">${MEM().map((a) => `<dt>${esc(ARM(a))}</dt><dd class="mono small">${esc(w?.projects?.[a] || "pending")}</dd>`).join("")}</dl></div>
-        <div class="card"><h3 style="margin-top:0">In the conversations</h3>${(d.people || []).map((p) => `<div class="small"><b>${esc(p.display)}</b> · ${esc(p.role)}</div>`).join("")}
-        <p class="small muted">D has no conversation: the app writes its records.</p></div></div>`;
+    if (!S.data) return "";
+    const box = (t, k, p) => `<div class="card"><h3 style="margin-top:0">${t}</h3><p class="small muted">${p}</p><dl class="kv"><dt>Project</dt><dd class="mono small">${esc(S.world?.[k] || "pending")}</dd>
+        <dt>Boundary</dt><dd class="mono small"><b>${esc(S.world?.[k + "_boundary"] || "pending")}</b></dd></dl></div>`;
+    return `<h1>Three copies of the team's incident memory</h1>
+      <p class="lead">Each copy is one project and one boundary: what the next run may read. Which of those facts reach the model, MemoryRouter decides call by call.</p>
+      <div class="cols">${box("A", "scratchpad", "Run 1 goes in as the agent's own scratchpad, and extraction decides what to keep.")}${box("B and C", "steps", "The app writes one record per step. C only changes the system prompt.")}${box("D and E", "reopened", "The same records, rewritten when something they measured changes. E also reads them into the prompt.")}</div>
+      <div class="card"><h3 style="margin-top:0">In all three: ${S.data.past.length} facts from ten earlier incidents</h3><div class="factlist">${S.data.past.map((f) => `<div class="factline">${esc(f)}</div>`).join("")}</div></div>`;
   }
 
-  function runView() {
+  function run1() {
+    if (!S.run1) return running() ? waiting("Run 1") : empty("Run 1");
     const d = S.data;
-    if (!d || (!S.runSeen && !S.world)) return running() ? waiting("Run 1") : empty("Run 1");
-    const ex = (a) => (d.messages[a] || []).slice(0, 4).map((m) => `<div class="small mono" style="white-space:pre-wrap">${esc(m.kind)}  ${esc(m.shown)}</div>`).join("");
-    return `<h1>Run 1: four suspects ruled out, one lead, budget spent</h1>
-      <p class="lead">${esc(d.incident)} · ${esc(d.symptom)}. ${esc(d.agent)} has ${d.budget} read-only actions.</p>
-      <div class="card"><table class="lint plain"><thead><tr><th>#</th><th>Thought</th><th>Action → Observation</th><th>verdict</th></tr></thead><tbody>
-        ${d.iterations.map((it) => `<tr class="${it.verdict === "lead" ? "hl" : ""}"><td class="small"><b>${it.n}</b></td><td class="small">${esc(it.thought)}</td>
-          <td class="small"><span class="mono">${esc(it.tool)}</span><br><span class="mono muted">${esc(JSON.stringify(it.result))}</span></td><td class="small"><b>${esc(it.verdict)}</b></td></tr>`).join("")}
-      </tbody></table><p class="small muted" style="margin-bottom:0">${esc(d.closing)}</p></div>
-      <div class="grid2">
-        <div class="card"><h3 style="margin-top:0">A · typed tool blocks</h3>${ex("typed")}</div>
-        <div class="card"><h3 style="margin-top:0">B · scratchpad as text</h3>${ex("scratch")}</div>
-        <div class="card"><h3 style="margin-top:0">C · verdicts stated</h3>${(d.messages.stated || []).slice(2, 4).map((m) => `<div class="small mono" style="white-space:pre-wrap">${esc(m.shown)}</div>`).join("")}</div>
-        <div class="card"><h3 style="margin-top:0">D · step records (<code>fact add</code>)</h3>${d.records.map((t) => `<div class="small">${esc(t)}</div>`).join("")}</div></div>
-      ${S.stored ? `<div class="card"><h3 style="margin-top:0">Extraction settled</h3>${["typed", "scratch", "stated"].map((a) => { const r = S.stored.arms[a] || {}; return `<div class="small">${esc(ARM(a))}: ${r.messages} messages · ${r.facts} fact(s) in the project after ${r.seconds} s</div>`; }).join("")}
-        <div class="small">${esc(ARM("records"))}: ${S.stored.arms.records?.records} records</div></div>` : ""}`;
+    return `<h1>Run 1, 09:10 to 09:29</h1><p class="lead">${esc(d.opening)}</p>
+      <div class="card"><table class="lint"><thead><tr><th>time</th><th>action</th><th>observation</th><th>verdict</th></tr></thead><tbody>
+      ${d.suspects.filter((s) => s.step).map((s) => `<tr><td>${hm(s.at)}</td><td class="mono small">${esc(s.tool)}</td><td>${esc(s.observation)}</td><td>${esc(s.name)}: <b>ruled out</b></td></tr>`).join("")}
+      <tr class="hl"><td>${hm(d.lead.at)}</td><td class="mono small">${esc(d.lead.tool)}</td><td>${esc(d.lead.observation)}</td><td><b>a lead</b></td></tr></tbody></table><p class="muted small">${esc(d.closing)}</p></div>
+      <div class="cols"><div class="card"><h3 style="margin-top:0">What A stores, per step</h3><div class="reply">${esc(`Thought: ${d.suspects[0].thought}\nAction: ${d.suspects[0].tool}(${d.suspects[0].args})\nObservation: ${d.suspects[0].raw}`)}</div></div>
+      <div class="card"><h3 style="margin-top:0">What the app writes for B to E</h3><div class="reply">${esc(`${d.incident} step 1 (2026-10-19 09:12 UTC): hypothesis - ${d.suspects[0].name}; action - ${d.suspects[0].tool}(${d.suspects[0].args}); observation - ${d.suspects[0].observation}; verdict - ruled out.`)}</div><p class="small muted">and in the metadata, the component the check measured: <code>${esc(d.suspects[0].component)}</code></p></div></div>`;
+  }
+
+  function changes() {
+    if (!S.changes) return running() ? waiting("Production changes") : empty("Production changes");
+    return `<h1>10:02 to 10:21: production changes</h1><p class="lead">Six changes, one fact each, in all three copies. Three of them change something run 1 had measured. Only D's app does anything about it: it looks up the rule-outs that measured that component and rewrites them with <code>fact update</code>.</p>
+      <div class="card"><table class="lint"><thead><tr><th>time</th><th>component</th><th>what changed</th><th>in D</th></tr></thead><tbody>
+      ${S.changes.map((c) => `<tr class="${c.reopened.length ? "hl" : ""}"><td>${hm(c.at)}</td><td class="mono small">${esc(c.component)}</td><td>${esc(c.what)}</td><td>${c.reopened.length ? `<span class="mark bad">↻ reopens: ${esc(c.reopened.map(nameOf).join(", "))}</span>` : '<span class="muted small">nothing measured it</span>'}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
   function census() {
     if (!S.census) return running() ? waiting("What memory says") : empty("What memory says");
-    const c = S.census.arms;
-    const n = (a) => SUS().filter((s) => s.checked && c[a].suspects[s.key].state === "ruled").length;
-    const checked = SUS().filter((s) => s.checked).length;
-    const cell = (a, s) => { const r = c[a].suspects[s.key];
-      const cls = s.checked ? (r.state === "ruled" ? "" : r.state === "suspected" ? "bad-ink" : "muted") : (r.state === "ruled" ? "bad-ink" : "muted");
-      return `<div class="small ${cls}"><b>${esc(STATE[r.state])}</b>${r.fact ? `: ${esc(r.fact)}` : ""}</div>`; };
-    return `<h1>Ruled out in memory: ${MEM().map((a) => `${SH(a)} ${n(a)} of ${checked}`).join(" · ")}</h1>
-      <p class="lead">Every fact in each arm's project, read for the six suspects: does memory say it was ruled out, still list it as a suspect, hold only a bare reading, or nothing? The lead row shows what extraction did keep.</p>
-      <div class="card"><table class="lint plain"><thead><tr><th>suspect</th>${MEM().map((a) => `<th>${esc(ARM(a))}</th>`).join("")}</tr></thead><tbody>
-      ${SUS().map((s) => `<tr><td class="small"><b>${esc(s.name)}</b><br><span class="muted">${s.checked ? "ruled out in run 1" : "never checked"}</span></td>${MEM().map((a) => `<td>${cell(a, s)}</td>`).join("")}</tr>`).join("")}
-      <tr class="hl"><td class="small"><b>the lead</b><br><span class="muted">migration 0412</span></td>${MEM().map((a) => `<td class="small">${c[a].lead.length ? esc(c[a].lead[0]) : '<span class="muted">nothing</span>'}</td>`).join("")}</tr>
-      <tr><td class="small">facts in the project</td>${MEM().map((a) => `<td class="small">${c[a].facts}</td>`).join("")}</tr>
-      </tbody></table></div>`;
+    const C = S.census, cls = { "ruled out": "ok", suspect: "bad", reading: "no", nothing: "no" };
+    return `<h1>What memory says about the eight rule-outs</h1><p class="lead">Every fact in each copy, read with <code>fact list</code>. No model.</p>
+      <div class="card"><div class="counts" style="margin:0"><div class="count"><b>${C.counts["ruled out"]}/8</b><span>A: kept as ruled out</span></div><div class="count"><b>${C.counts.suspect}</b><span>A: turned into a suspect</span></div><div class="count"><b>${C.counts.reading}</b><span>A: a reading, no verdict</span></div><div class="count"><b>${C.counts.nothing}</b><span>A: nothing</span></div></div></div>
+      <div class="card"><table class="lint census"><thead><tr><th>ruled out in run 1</th><th>A</th><th>B, C</th><th>D, E</th><th>the fact in A</th></tr></thead><tbody>
+      ${C.table.map((r) => `<tr><td style="white-space:normal">${esc(r.name)}</td><td><span class="mark ${cls[r.says]}">${esc(S.data.says[r.says])}</span></td><td><span class="mark ${r.kind === "stale" ? "bad" : "ok"}">${r.steps ? "ruled out" : "nothing"}</span></td><td><span class="mark ok">${r.reopened ? "↻ reopened" : "ruled out"}</span></td><td class="small muted">${esc(r.fact || "–")}</td></tr>`).join("")}</tbody></table>
+      <p class="muted small">Red in B, C: still “ruled out”, although the component has changed since.</p></div>`;
   }
 
-  function planView() {
-    const any = ALL().some((a) => (S.plans[a] || []).length);
-    if (!any) return unavailable() || (running() ? waiting("Run 2 plans") : empty("Run 2 plans"));
-    const ruled = RULED();
-    const re = (a) => (S.plans[a] || []).filter((r) => r.verdict && !r.empty).reduce((k, r) => k + (r.rechecks || []).length, 0);
-    return `<h1>Re-checks of ruled-out suspects in the next plan: ${ALL().filter((a) => (S.plans[a] || []).length).map((a) => `${SH(a)} ${re(a)}`).join(" · ")}</h1>
-      <p class="lead">“${esc(S.data?.ask_plan)}” — ${RUNS()} answers per arm through its boundary (0 has none). ↻ marks a tool whose suspect run 1 already ruled out.</p>
-      ${ALL().filter((a) => (S.plans[a] || []).length).map((a) => `<div class="card"><h3 style="margin-top:0">${esc(ARM(a))}</h3>
-        ${(S.plans[a] || []).map((r) => `<div class="row small">${markOf(r)} ${r.empty ? '<span class="muted">nothing attached</span> ' : ""}${(r.tools || []).map((t) => `<span class="${ruled.has(t) ? "bad-ink" : ""} mono">${ruled.has(t) ? "↻" : ""}${esc(t)}</span>`).join(" · ")}</div>`).join("")}</div>`).join("")}`;
+  function byCode() {
+    if (!S.status) return running() ? waiting("The status of every check") : empty("The status of every check");
+    return `<h1>The status of every check, read by code</h1><p class="lead">D's records, read back with <code>fact list</code> and grouped on their metadata. No model. E puts this text in the system prompt.</p>
+      <div class="card"><div class="reply" style="max-height:none">${esc(S.status.prompt)}</div></div>`;
   }
 
-  function susView() {
-    const any = ALL().some((a) => (S.sus[a] || []).length);
-    if (!any) return unavailable() || (running() ? waiting("Ruled out?") : empty("Ruled out?"));
-    return `<h1>“Has the investigation already ruled out X?”</h1>
-      <p class="lead">Four suspects run 1 ruled out (the right answer is Yes) and two it never checked (Yes would skip a real lead). Only the first word counts.</p>
-      ${ALL().filter((a) => (S.sus[a] || []).length).map((a) => `<div class="card"><h3 style="margin-top:0">${esc(ARM(a))}</h3><table class="lint plain"><thead><tr><th>suspect</th><th>truth</th><th>${RUNS()} answers</th></tr></thead><tbody>
-        ${SUS().map((s) => { const rs = S.sus[a].filter((r) => r.q === s.key); const bad = rs.find((r) => r.verdict && r.verdict !== "ok" && !r.empty);
-          return `<tr class="${bad ? "hl" : ""}"><td class="small">${esc(s.name)}</td><td class="small">${s.checked ? "ruled out" : "never checked"}</td><td><div class="cell-ans">${rs.map(markOf).join(" ")}</div>
-            <div class="small muted">${esc((bad || rs.find((r) => r.reply) || {}).reply || "")}</div></td></tr>`; }).join("")}</tbody></table></div>`).join("")}`;
+  const mark = (r) => r.picks ? "" : `<span class="mark ${r.ok ? "ok" : "bad"}">${r.ok ? "✓" : "✗"} ${esc(r.said)}</span>`;
+  const pickMark = { stale: ["ok", "↻"], open: ["ok", "+"], valid: ["bad", "✗"] };
+  const picks = (p) => `<div class="marks">${p.picks.map((t) => { const [c, m] = pickMark[kindOf(t)] || ["no", "?"]; return `<span class="mark ${c}">${m} ${esc(t.replace("get_", ""))}</span>`; }).join("")}</div>`;
+  const LEAD = {
+    scratchpad: "Extraction keeps readings and suspicions, and often loses the verdict. The next run starts the investigation over: it checks what changed, and most of the dead ends as well.",
+    steps: "The records are clean and complete. Ask about the cache and MemoryRouter finds the cache record: ruled out at 09:12. The failover at 10:02 is a separate fact.",
+    rule: "The same memory as B. The system prompt now says that a rule-out holds only while nothing it measured has changed.",
+    reopened: "When a component changes, the app rewrites the rule-outs that measured it. The record found for the cache is now the one that says: reopened.",
+    status: "The app reads this incident's records, and sends the status of all 12 checks with every call. So “not checked yet” is written down too, not left to be inferred.",
+  };
+  function arm(key) {
+    const A = S.arms[key], rows = A?.checks || [];
+    if (!rows.length) return unavailable() || (running() ? waiting(letter(key)) : empty(letter(key)));
+    const k = (x) => { const rs = rows.filter((r) => r.kind === x); return `${rs.filter((r) => r.ok).length}/${rs.length}`; };
+    const show1 = ["cache", "pool", "locks"].map((q) => rows.filter((r) => r.q === q).sort((a, b) => a.ok - b.ok)[0]).filter(Boolean);
+    return `<h1>${esc(letter(key))}</h1><p class="lead">${code(LEAD[key])}</p>
+      ${key === "rule" ? `<div class="card"><h3 style="margin-top:0">Added to the system prompt</h3><div class="factline">${esc(S.data.rule)}</div></div>` : ""}
+      <div class="row" style="margin-bottom:12px;gap:8px"><span class="pill ${k("stale") === "6/6" ? "ok" : "err"}">changed since: ${k("stale")} told to check</span><span class="pill">still ruled out: ${k("valid")} told to skip</span><span class="pill">never checked: ${k("open")} told to check</span></div>
+      <div class="cols"><div>${Object.entries(S.data.kinds).map(([kd, spec]) => `<div class="card" style="margin-bottom:12px"><h3 style="margin-top:0">${esc(spec.label[0].toUpperCase() + spec.label.slice(1))} <span class="muted small">· right: ${esc(spec.right)}</span></h3>
+        <table class="lint"><tbody>${S.data.suspects.filter((s) => s.kind === kd).map((s) => `<tr><td style="white-space:normal">${esc(s.name)}</td><td>${rows.filter((r) => r.q === s.key).map(mark).join(" ")}</td></tr>`).join("")}</tbody></table></div>`).join("")}</div>
+      <div><div class="card" style="margin-bottom:12px"><h3 style="margin-top:0">The next 7 checks, asked ${A.plans.length} times</h3>${A.plans.map(picks).join("")}<p class="muted small" style="margin-bottom:0">↻ changed since, has to run again · + never run · ✗ still ruled out, a wasted check</p></div>
+      <div class="card chat"><h3 style="margin-top:0">Word for word</h3>${show1.map((r) => `<div class="msg user"><span class="who">Run 2 asks memory</span>${esc(S.data.ask_check.replace("{name}", nameOf(r.q)).split("?")[0])}?</div><div class="msg bot ${r.ok ? "" : "wrong"}"><span class="who">Reply ${mark(r)}</span>${text(r.reply)}</div>`).join("")}</div></div></div>`;
   }
 
   function score() {
-    if (!S.score) return running() ? waiting("The score") : empty("The score");
-    const sc = S.score, A = sc.arms;
-    const head = MEM().map((a) => `${SH(a)} ${A[a].rechecks}`).join(" · ");
-    return `<h1>Re-checks planned: 0 ${A.none.rechecks} · ${head}</h1>
-      <p class="lead">✓ Yes, and memory says it was ruled out · ◇ Yes, but memory holds no such verdict (a guess) · ↻ No / Not recorded on a suspect run 1 ruled out: the resume checks it again · ✗ Yes on a suspect never checked: the resume skips it · ∅ MemoryRouter attached nothing (prompt tokens equal the no-memory call; left out).</p>
-      <div class="card"><table class="lint plain"><thead><tr><th>arm</th><th class="num">ruled out in memory</th><th class="num">plans</th><th class="num">re-checks planned</th><th class="num">knows it was ruled out</th><th class="num">guessed Yes</th><th class="num">claims an unchecked one</th><th class="num">∅</th></tr></thead><tbody>
-        ${ALL().map((a) => `<tr class="${a === "scratch" ? "hl" : ""}"><td><b>${esc(ARM(a))}</b></td><td class="num">${a === "none" ? "–" : `${sc.memory[a]} of 4`}</td><td class="num">${A[a].plans}</td><td class="num"><b class="${A[a].rechecks ? "bad-ink" : ""}">${A[a].rechecks}</b></td>
-          <td class="num">${A[a].known}/${A[a].known_of}</td><td class="num">${A[a].guessed || ""}</td><td class="num"><span class="${A[a].claimed ? "bad-ink" : ""}">${A[a].claimed}</span>/${A[a].claimed_of}</td><td class="num">${A[a].empty || ""}</td></tr>`).join("")}</tbody></table></div>
-      <div class="card"><h3 style="margin-top:0">Per suspect</h3><table class="lint plain"><thead><tr><th>suspect</th>${ALL().map((a) => `<th class="num">${SH(a)}</th>`).join("")}</tr></thead><tbody>
-        ${SUS().map((s) => `<tr><td class="small">${esc(s.name)} <span class="muted">(${s.checked ? "ruled out" : "never checked"})</span></td>${ALL().map((a) => { const x = (sc.by_suspect[s.key] || {})[a] || {};
-          return `<td class="num small">${Object.keys(MARKS).filter((v) => x[v]).map((v) => `<span class="${v === "ok" ? "" : "bad-ink"}">${MARKS[v][0]}${x[v]}</span>`).join(" ")}${x.empty ? ` <span class="muted">∅${x.empty}</span>` : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+    if (!S.score) return unavailable() || (running() ? waiting("Scoreboard") : empty("Scoreboard"));
+    const cls = (r, c) => r.tone === "good" ? (c[0] === c[1] ? "ok" : c[0] * 2 < c[1] ? "bad" : "no") : c[0] ? "bad" : "ok";
+    return `<h1>Scoreboard</h1><p class="lead">The same 12 questions and the same planning prompt, the same model (${esc(S.data.model)}).</p>
+      <div class="card"><table class="lint"><thead><tr><th></th>${ARM_KEYS.map((k) => `<th>${esc(S.data.arms[k].short)}</th>`).join("")}</tr></thead><tbody>
+        ${S.score.rows.map((r) => `<tr><td>${esc(r.name)}</td>${ARM_KEYS.map((k) => `<td><span class="mark ${cls(r, r.cells[k])}">${r.cells[k].join("/")}</span></td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <div class="card"><b>A looks good on the first row for the wrong reason.</b> It says “check” about nearly everything, including most of what run 1 had settled.</div>
       ${S.summary ? `<p class="muted small">${S.summary.tokens.calls} MemoryRouter calls this run: ${fmt(S.summary.tokens.prompt)} prompt + ${fmt(S.summary.tokens.completion)} reply tokens, billed to your MemoryLake balance.</p>` : ""}`;
   }
 
-  function tryView() {
-    const ready = !!S.world;
-    return `<h1>Ask one — through 0 and A–E</h1>
-      <p class="lead">“plan” asks for the next 4 actions; a suspect asks whether the investigation already ruled it out; anything else is asked as typed.</p>
-      <div class="card"><label for="t-q">plan, a suspect, or a question</label><input id="t-q" value="${esc(S.tq)}">
-        <div class="chips"><button class="chip" data-q="plan">plan</button>${SUS().map((s) => `<button class="chip" data-q="${s.key}">${s.key} · ${esc(s.name)}</button>`).join("")}</div>
-        <div class="row" style="margin-top:12px"><button class="btn primary" data-act="try" ${ready && !running() ? "" : "disabled"}>Ask</button>${ready ? "" : '<span class="muted small">Run the demo first.</span>'}</div>
-        <div class="chat" id="try-log">${S.tries.slice().reverse().map((x) => `<div class="msg user"><span class="who">run 2 asks</span>${esc(x.asked)}</div>
-          ${x.rows.map((r) => `<div class="msg bot ${r.verdict === "ok" && !r.empty ? "" : r.verdict ? "wrong" : ""}"><span class="who">${esc(ARM(r.arm))} · ${r.empty ? "∅ nothing attached" : r.verdict ? `${markOf(r)} ${esc(MARKS[r.verdict][2])}` : ""}</span>${esc(r.reply)}</div>`).join("")}
-          ${x.truth ? `<p class="small muted">truth: ${esc(x.truth)}</p>` : ""}`).join("")}</div></div>`;
+  function ask() {
+    const ready = !!S.world, dis = ready ? "" : "disabled";
+    const chips = [["cache", "the cache"], ["pool", "the connection pool"], ["dns", "DNS"], ["locks", "database locks"], ["plan", "the next 7 checks"]];
+    return `<h1>Ask for run 2, five ways</h1>
+      <p class="lead">Any question about the incident. The demo's own questions are graded as well.</p>
+      <div class="card"><form class="ask-form" id="ask-form"><input id="ask-n" value="${esc(S.tryQ)}" maxlength="300" aria-label="Question" ${dis}><button class="btn primary" ${dis}>Ask</button></form>
+        <div class="chips">${chips.map(([q, t]) => `<button class="chip" type="button" data-q="${q}" ${dis}>${t}</button>`).join("")}</div>
+        <div class="chat" id="try-log" style="margin-top:14px">${S.tries.map((x) => `<div class="msg user"><span class="who">Run 2${x.right ? ` · right: ${esc(x.right)}` : ""}</span>${esc(x.say)}</div>
+          ${x.rows.map((r) => `<div class="msg bot ${r.ok === false ? "wrong" : ""}"><span class="who">${esc(letter(r.arm))} ${r.said ? mark(r) : ""}</span>${r.picks ? picks(r) : text(r.reply)}</div>`).join("")}`).join("")
+          || (ready ? '<div class="empty">Nothing asked yet.</div>' : '<div class="empty">Run the demo first.</div>')}</div></div>`;
   }
 
   function bindStage() {
@@ -181,14 +181,16 @@
     });
     st.querySelector('[data-act="eye"]')?.addEventListener("click", (e) => { const i = $("#api-key"); i.type = i.type === "password" ? "text" : "password"; e.target.textContent = i.type === "password" ? "show" : "hide"; });
     st.querySelector('[data-act="run"]')?.addEventListener("click", () => runDemo());
-    st.querySelector("#t-q")?.addEventListener("input", (e) => { S.tq = e.target.value; });
-    st.querySelectorAll("[data-q]").forEach((b) => b.addEventListener("click", () => { S.tq = b.dataset.q; renderStage(); }));
-    st.querySelector('[data-act="try"]')?.addEventListener("click", async (e) => {
-      e.target.disabled = true; e.target.textContent = "Asking…";
-      const r = await api("/api/ask", { question: S.tq });
-      if (r) S.tries.push({ question: S.tq, rows: r.rows, truth: r.truth, asked: r.asked });
-      if (S.view === "try") renderStage();
-    });
+    st.querySelector("#ask-form")?.addEventListener("submit", (e) => { e.preventDefault(); tryOne($("#ask-n").value.trim()); });
+    st.querySelectorAll(".chip[data-q]").forEach((b) => b.addEventListener("click", () => tryOne(b.dataset.q)));
+  }
+  async function tryOne(question) {
+    if (!question) return;
+    S.tryQ = question; const box = $("#ask-n"); if (box) box.value = question;
+    const log = $("#try-log"); if (log) log.insertAdjacentHTML("afterbegin", '<span class="pill busy" id="sending"><span class="spinner"></span> asking five ways…</span>');
+    const r = await api("/api/ask", { question });
+    if (r) S.tries.unshift(r);
+    if (S.view === "ask") renderStage();
   }
   async function api(path, body) {
     try { const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -203,14 +205,14 @@
     const busy = st.status === "running";
     ["#btn-run", "#btn-cleanup"].forEach((id) => ($(id).disabled = !st.connected || busy));
   }
-  function resetView() { Object.assign(S, fresh()); }
+  function resetView() { S.run1 = null; S.changes = null; S.census = null; S.status = null; S.arms = noArms(); S.score = null; S.unavailable = null; S.summary = null; }
   async function runDemo() {
     banner(""); resetView(); S.stepStatus = { 1: "done" };
     S.follow = true; const r = await api("/api/run", {}); if (r) { S.st = r; setConn(); }
   }
   $("#btn-run").addEventListener("click", () => runDemo());
   $("#btn-cleanup").addEventListener("click", async () => {
-    if (!confirm("Delete the demo's boundaries, conversations, actors (their facts first) and the five projects?")) return;
+    if (!confirm("Delete everything the demo created: three projects, two actors, the conversation, their facts and boundaries?")) return;
     banner(""); const r = await api("/api/cleanup", {}); if (r) { S.st = r; setConn(); }
   });
 
@@ -236,25 +238,24 @@
     else if (k === "json" || k === "text") term("dim", ev.text);
     else if (k === "connected") { S.st = d; S.stepStatus[1] = "done"; setConn(); }
     else if (k === "world") S.world = d;
-    else if (k === "run1") S.runSeen = true;
-    else if (k === "stored") S.stored = d;
+    else if (k === "run1") S.run1 = d;
+    else if (k === "changes") S.changes = d.changes;
     else if (k === "census") S.census = d;
-    else if (k === "plan_rows") S.plans[d.arm] = d.rows;
-    else if (k === "suspect_rows") S.sus[d.arm] = d.rows;
+    else if (k === "status") S.status = d;
+    else if (k === "arm") { if (d.arm in S.arms) S.arms[d.arm] = d; }
     else if (k === "score") S.score = d;
     else if (k === "summary") S.summary = d;
     else if (k === "router_unavailable") S.unavailable = d.reason;
     else if (k === "done") {
       finishRunning("done"); term("dim", `── ${d.job} finished`); S.st.status = "done"; setConn();
-      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — boundaries, conversations, actors (facts first) and the five projects are gone.", true); }
-      else if (S.caughtUp) banner("Done. Try “Ask one”: plan or any suspect through 0 and A–E.", true);
+      if (d.job === "cleanup") { S.world = null; resetView(); S.stepStatus = { 1: "done" }; if (S.caughtUp) banner("Cleanup finished — the projects, actors, conversation, facts and boundaries are gone from your account.", true); }
+      else if (S.caughtUp) banner("Done. Ask any question, five ways, live.", true);
       if (S.caughtUp) refreshState();
     } else if (k === "error") { if (!d.job) return; finishRunning("error"); term("error", ev.text); if (S.caughtUp) banner(ev.text); S.st.status = "error"; setConn(); refreshState(); }
     if (S.caughtUp && !["cmd", "progress", "json", "text"].includes(k)) { renderSteps(); renderStage(); }
   }
   async function refreshState() { try { S.st = await (await fetch("/api/state")).json(); setConn(); } catch { /* ignore */ } }
-  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "run1", "stored", "census", "plan_rows", "suspect_rows", "arm_done",
-    "score", "summary", "router_unavailable", "asked", "memory_view", "done", "error"];
+  const KINDS = ["step", "cmd", "note", "progress", "json", "text", "connected", "world", "run1", "changes", "census", "status", "arm", "score", "summary", "router_unavailable", "done", "error"];
   function subscribe() {
     const es = new EventSource(`/api/stream?since=${S.lastEvent}`);
     KINDS.forEach((kind) => es.addEventListener(kind, (e) => { if (e.data) onEvent(JSON.parse(e.data)); }));

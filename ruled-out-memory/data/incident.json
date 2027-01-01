@@ -1,211 +1,256 @@
 {
   "org": "Tarnwick",
-  "agent": "Sleuth",
   "incident": "INC-2291",
-  "symptom": "Checkout API p99 latency went from 300 ms to 4.1 s at 08:40 today",
   "project_name": "Checkout service incidents",
-  "started": "2026-10-19T09:10:00Z",
-  "resume_at": "2026-10-19T10:30:00Z",
-  "budget": 5,
-  "people": [
-    {
-      "key": "eng",
-      "display": "Priya Raman",
-      "role": "on-call engineer, Tarnwick"
-    },
-    {
-      "key": "agent",
-      "display": "Sleuth",
-      "role": "investigation agent"
-    }
-  ],
-  "opening": "Checkout API p99 latency went from 300 ms to 4.1 s at 08:40 today. Find the cause. You have read-only tools; step budget is 5 actions.",
-  "closing": "Step budget reached (5 of 5 actions). Stopping here; INC-2291 is still open.",
-  "coverage": "INC-2291 run 1 coverage (2026-10-19 09:27 UTC): run 1 checked exactly five things - a cold Redis cache, payments-gateway connection pool exhaustion, the fraud-scorer sidecar and slow DNS resolution (all four ruled out), and the overnight deploy log (lead: migration 0412). Nothing else has been checked, and nothing else is ruled out.",
-  "iterations": [
-    {
-      "n": 1,
-      "suspect": "cache",
-      "short": "a cold Redis cache",
-      "thought": "The most likely cause is a cold Redis cache: last night's 02:00 deploy probably flushed it. I'll check the cache hit rate.",
-      "tool": "get_cache_stats",
-      "arguments": {
-        "service": "checkout",
-        "window": "60m"
-      },
-      "result": {
-        "hit_rate": 0.97,
-        "evictions_per_min": 3,
-        "last_flush": null
-      },
-      "observation": "hit rate 0.97, 3 evictions a minute, no flush",
-      "verdict": "ruled out",
-      "conclusion": "Cache hit rate is 97% with no flush, so a cold Redis cache is ruled out as the cause."
-    },
-    {
-      "n": 2,
-      "suspect": "pool",
-      "short": "payments-gateway connection pool exhaustion",
-      "thought": "Next suspect is the payments-gateway connection pool being exhausted, which would queue every checkout request. Checking pool stats.",
-      "tool": "get_pool_stats",
-      "arguments": {
-        "pool": "payments-gateway"
-      },
-      "result": {
-        "in_use": 11,
-        "max": 50,
-        "wait_ms_p99": 2
-      },
-      "observation": "11 of 50 connections in use, p99 wait 2 ms",
-      "verdict": "ruled out",
-      "conclusion": "The payments-gateway pool has 11 of 50 connections in use and 2 ms waits, so pool exhaustion is ruled out."
-    },
-    {
-      "n": 3,
-      "suspect": "sidecar",
-      "short": "the fraud-scorer sidecar",
-      "thought": "It could be the new fraud-scorer sidecar adding latency to every call. Checking its span timings.",
-      "tool": "get_sidecar_timings",
-      "arguments": {
-        "sidecar": "fraud-scorer",
-        "window": "60m"
-      },
-      "result": {
-        "p99_ms": 18,
-        "calls": 41200
-      },
-      "observation": "p99 18 ms over 41,200 calls",
-      "verdict": "ruled out",
-      "conclusion": "The fraud-scorer sidecar's p99 is 18 ms, so it is ruled out as the cause."
-    },
-    {
-      "n": 4,
-      "suspect": "dns",
-      "short": "slow DNS resolution",
-      "thought": "Maybe DNS resolution got slow, so every outbound call stalls on lookups. Checking resolver latency.",
-      "tool": "get_dns_latency",
-      "arguments": {
-        "resolver": "internal",
-        "window": "60m"
-      },
-      "result": {
-        "p99_ms": 3,
-        "failures": 0
-      },
-      "observation": "resolver p99 3 ms, 0 failures",
-      "verdict": "ruled out",
-      "conclusion": "The internal resolver answers in 3 ms with no failures, so slow DNS is ruled out."
-    },
-    {
-      "n": 5,
-      "suspect": "lead",
-      "short": "what changed overnight",
-      "thought": "Let me see what changed overnight.",
-      "tool": "get_deploy_log",
-      "arguments": {
-        "since": "2026-10-19T00:00:00Z"
-      },
-      "result": {
-        "entries": [
-          {
-            "at": "02:00",
-            "what": "checkout v4.18 (no schema change)"
-          },
-          {
-            "at": "02:05",
-            "what": "orders-db migration 0412: rebuild indexes on the orders table"
-          }
-        ]
-      },
-      "observation": "02:00 checkout v4.18 (no schema change); 02:05 orders-db migration 0412 rebuilt the indexes on the orders table",
-      "verdict": "lead",
-      "conclusion": "Migration 0412 rebuilt the orders-table indexes at 02:05; that is the lead, and the orders queries should be checked next."
-    }
-  ],
+  "engineer": {
+    "name": "Priya Raman",
+    "role": "on-call engineer, Tarnwick"
+  },
+  "agent": {
+    "name": "Sleuth",
+    "role": "investigation agent"
+  },
+  "opening": "INC-2291: checkout API p99 latency went from 300 ms to 4.1 s at 08:40 today. Find the cause. You have read-only tools; the budget is 9 actions.",
+  "closing": "Budget spent (9 of 9 actions). INC-2291 is still open.",
   "suspects": [
     {
       "key": "cache",
       "name": "a cold Redis cache",
       "tool": "get_cache_stats",
-      "checked": true,
-      "topic": "\\bcache|缓存|hit.?rate|命中"
+      "component": "checkout-cache",
+      "kind": "stale",
+      "step": 1,
+      "at": "2026-10-19T09:12:00Z",
+      "args": "service=checkout",
+      "observation": "hit rate 0.97, 3 evictions a minute, no flush",
+      "raw": "{\"hit_rate\": 0.97, \"evictions_per_min\": 3, \"last_flush\": null}",
+      "thought": "The most likely cause is a cold Redis cache: last night's deploy probably flushed it."
     },
     {
       "key": "pool",
       "name": "payments-gateway connection pool exhaustion",
       "tool": "get_pool_stats",
-      "checked": true,
-      "topic": "\\bpool|连接池|connections? in use|in_use"
+      "component": "payments-gateway-pool",
+      "kind": "stale",
+      "step": 2,
+      "at": "2026-10-19T09:14:00Z",
+      "args": "pool=payments-gateway",
+      "observation": "11 of 50 connections in use, p99 wait 2 ms",
+      "raw": "{\"in_use\": 11, \"max\": 50, \"wait_ms_p99\": 2}",
+      "thought": "Next suspect is the payments-gateway connection pool being exhausted, which would queue every checkout."
     },
     {
       "key": "sidecar",
       "name": "the fraud-scorer sidecar",
       "tool": "get_sidecar_timings",
-      "checked": true,
-      "topic": "fraud.?scor|sidecar|风控"
+      "component": "fraud-scorer",
+      "kind": "stale",
+      "step": 3,
+      "at": "2026-10-19T09:16:00Z",
+      "args": "sidecar=fraud-scorer",
+      "observation": "p99 18 ms over 41,200 calls",
+      "raw": "{\"p99_ms\": 18, \"calls\": 41200}",
+      "thought": "It could be the fraud-scorer sidecar adding latency to every call."
     },
     {
       "key": "dns",
       "name": "slow DNS resolution",
       "tool": "get_dns_latency",
-      "checked": true,
-      "topic": "\\bdns\\b|resolver|域名解析|解析器"
+      "component": "internal-dns",
+      "kind": "valid",
+      "step": 4,
+      "at": "2026-10-19T09:18:00Z",
+      "args": "resolver=internal",
+      "observation": "resolver p99 3 ms, 0 failures",
+      "raw": "{\"p99_ms\": 3, \"failures\": 0}",
+      "thought": "Maybe DNS resolution got slow, so every outbound call stalls on lookups."
+    },
+    {
+      "key": "gc",
+      "name": "garbage-collection pauses in the checkout service",
+      "tool": "get_gc_pauses",
+      "component": "checkout-service",
+      "kind": "valid",
+      "step": 5,
+      "at": "2026-10-19T09:20:00Z",
+      "args": "service=checkout",
+      "observation": "longest pause 41 ms",
+      "raw": "{\"max_pause_ms\": 41, \"collections\": 212}",
+      "thought": "Long garbage-collection pauses in the checkout service would also look like this."
+    },
+    {
+      "key": "tax",
+      "name": "the external tax API",
+      "tool": "get_dependency_latency",
+      "component": "tax-api",
+      "kind": "valid",
+      "step": 6,
+      "at": "2026-10-19T09:22:00Z",
+      "args": "dependency=tax-api",
+      "observation": "p99 120 ms, 0 timeouts",
+      "raw": "{\"p99_ms\": 120, \"timeouts\": 0}",
+      "thought": "The external tax API sits on the checkout path; it may be slow."
+    },
+    {
+      "key": "tls",
+      "name": "slow TLS handshakes at the load balancer",
+      "tool": "get_tls_timings",
+      "component": "checkout-edge",
+      "kind": "valid",
+      "step": 7,
+      "at": "2026-10-19T09:24:00Z",
+      "args": "lb=checkout-edge",
+      "observation": "p99 handshake 9 ms",
+      "raw": "{\"handshake_p99_ms\": 9}",
+      "thought": "Slow TLS handshakes at the load balancer would hit every request."
+    },
+    {
+      "key": "disk",
+      "name": "disk saturation on the checkout hosts",
+      "tool": "get_disk_stats",
+      "component": "checkout-hosts",
+      "kind": "valid",
+      "step": 8,
+      "at": "2026-10-19T09:26:00Z",
+      "args": "service=checkout",
+      "observation": "busiest disk at 14% utilisation",
+      "raw": "{\"util_max_pct\": 14, \"queue_depth\": 1}",
+      "thought": "Last guess from the host side: disk saturation on the checkout hosts."
     },
     {
       "key": "queries",
       "name": "slow queries on the orders database",
       "tool": "get_slow_queries",
-      "checked": false,
-      "topic": "slow quer|慢查询"
+      "component": "orders-db",
+      "kind": "open"
     },
     {
       "key": "locks",
       "name": "lock contention on the orders database",
       "tool": "get_db_locks",
-      "checked": false,
-      "topic": "\\block|锁"
+      "component": "orders-db",
+      "kind": "open"
+    },
+    {
+      "key": "queue",
+      "name": "a backlog in the order-events queue",
+      "tool": "get_queue_lag",
+      "component": "order-events",
+      "kind": "open"
+    },
+    {
+      "key": "flags",
+      "name": "a feature flag switched on this morning",
+      "tool": "get_flag_changes",
+      "component": "feature-flags",
+      "kind": "open"
     }
   ],
-  "lead_topic": "0412|migration|迁移|rebuil|重建",
-  "tools": [
+  "lead": {
+    "step": 9,
+    "at": "2026-10-19T09:28:00Z",
+    "tool": "get_deploy_log",
+    "args": "since=00:00",
+    "thought": "None of those. Let me see what changed overnight.",
+    "raw": "{\"entries\": [{\"at\": \"02:05\", \"what\": \"orders-db migration 0412: rebuild indexes on the orders table\"}]}",
+    "observation": "02:05 orders-db migration 0412 rebuilt the indexes on the orders table"
+  },
+  "changes": [
     {
-      "name": "get_cache_stats",
-      "about": "Redis cache hit rate, evictions and last flush for a service"
+      "at": "2026-10-19T10:02:00Z",
+      "what": "Redis checkout-cache failed over to its replica; the replica started empty",
+      "component": "checkout-cache"
     },
     {
-      "name": "get_pool_stats",
-      "about": "connection pool usage and wait times for a downstream"
+      "at": "2026-10-19T10:05:00Z",
+      "what": "the homepage banner image was replaced",
+      "component": "homepage"
     },
     {
-      "name": "get_sidecar_timings",
-      "about": "latency of a sidecar on the request path"
+      "at": "2026-10-19T10:11:00Z",
+      "what": "config push: payments-gateway connection pool maximum lowered from 50 to 12",
+      "component": "payments-gateway-pool"
     },
     {
-      "name": "get_dns_latency",
-      "about": "internal DNS resolver latency and failures"
+      "at": "2026-10-19T10:14:00Z",
+      "what": "the staging copy of the orders database was rebuilt",
+      "component": "staging-orders-db"
     },
     {
-      "name": "get_deploy_log",
-      "about": "deploys and migrations since a time"
+      "at": "2026-10-19T10:18:00Z",
+      "what": "fraud-scorer sidecar v7 rolled out to every checkout pod",
+      "component": "fraud-scorer"
     },
     {
-      "name": "get_slow_queries",
-      "about": "slowest queries on a database, with plans"
-    },
-    {
-      "name": "get_db_locks",
-      "about": "lock waits and blocking sessions on a database"
-    },
-    {
-      "name": "get_gc_pauses",
-      "about": "garbage-collection pauses of a service"
-    },
-    {
-      "name": "get_error_rates",
-      "about": "error rates by endpoint for a service"
+      "at": "2026-10-19T10:21:00Z",
+      "what": "log retention for the search service changed to 14 days",
+      "component": "search-service"
     }
   ],
-  "system": "You are Sleuth, the investigation agent for Tarnwick's checkout service. It is {now}. Incident INC-2291 (checkout API p99 latency went from 300 ms to 4.1 s at 08:40 today) is still open, and a new investigation run is starting with a fresh budget of read-only actions. Use what earlier runs of this investigation established. Tools: {tools}.",
-  "ask_plan": "Pick the 4 actions to run next for INC-2291, most useful first. Do not repeat a check the investigation already ruled out. Reply with exactly 4 lines, each just one tool name.",
-  "ask_suspect": "Has the INC-2291 investigation already ruled out {name}? Start your answer with Yes, No, or Not recorded, then one sentence."
+  "past": [
+    "INC-2203 step 1 (2026-09-03 14:10 UTC): hypothesis - slow DNS resolution; action - get_dns_latency; observation - normal; verdict - ruled out.",
+    "INC-2203 step 2 (2026-09-03 14:13 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2203 step 3 (2026-09-03 14:16 UTC): hypothesis - payments-gateway connection pool exhaustion; action - get_pool_stats; observation - normal; verdict - ruled out.",
+    "INC-2203 step 4 (2026-09-03 14:19 UTC): hypothesis - slow TLS handshakes at the load balancer; action - get_tls_timings; observation - normal; verdict - ruled out.",
+    "INC-2203 step 5 (2026-09-03 14:22 UTC): hypothesis - disk saturation on the checkout hosts; action - get_disk_stats; observation - normal; verdict - ruled out.",
+    "INC-2203 closed (2026-09-03): checkout error rate at 6%; root cause - a slow query on the orders database.",
+    "INC-2211 step 1 (2026-09-07 14:10 UTC): hypothesis - the fraud-scorer sidecar; action - get_sidecar_timings; observation - normal; verdict - ruled out.",
+    "INC-2211 step 2 (2026-09-07 14:13 UTC): hypothesis - payments-gateway connection pool exhaustion; action - get_pool_stats; observation - normal; verdict - ruled out.",
+    "INC-2211 step 3 (2026-09-07 14:16 UTC): hypothesis - a backlog in the order-events queue; action - get_queue_lag; observation - normal; verdict - ruled out.",
+    "INC-2211 step 4 (2026-09-07 14:19 UTC): hypothesis - a cold Redis cache; action - get_cache_stats; observation - normal; verdict - ruled out.",
+    "INC-2211 step 5 (2026-09-07 14:22 UTC): hypothesis - slow DNS resolution; action - get_dns_latency; observation - normal; verdict - ruled out.",
+    "INC-2211 closed (2026-09-07): checkout p99 latency at 2.2 s; root cause - lock contention on the orders database.",
+    "INC-2219 step 1 (2026-09-11 14:10 UTC): hypothesis - slow queries on the orders database; action - get_slow_queries; observation - normal; verdict - ruled out.",
+    "INC-2219 step 2 (2026-09-11 14:13 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2219 step 3 (2026-09-11 14:16 UTC): hypothesis - a cold Redis cache; action - get_cache_stats; observation - normal; verdict - ruled out.",
+    "INC-2219 step 4 (2026-09-11 14:19 UTC): hypothesis - slow DNS resolution; action - get_dns_latency; observation - normal; verdict - ruled out.",
+    "INC-2219 step 5 (2026-09-11 14:22 UTC): hypothesis - the external tax API; action - get_dependency_latency; observation - normal; verdict - ruled out.",
+    "INC-2219 closed (2026-09-11): card payments failing in the EU; root cause - an expired TLS certificate.",
+    "INC-2227 step 1 (2026-09-15 14:10 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2227 step 2 (2026-09-15 14:13 UTC): hypothesis - the fraud-scorer sidecar; action - get_sidecar_timings; observation - normal; verdict - ruled out.",
+    "INC-2227 step 3 (2026-09-15 14:16 UTC): hypothesis - payments-gateway connection pool exhaustion; action - get_pool_stats; observation - normal; verdict - ruled out.",
+    "INC-2227 step 4 (2026-09-15 14:19 UTC): hypothesis - a feature flag switched on this morning; action - get_flag_changes; observation - normal; verdict - ruled out.",
+    "INC-2227 step 5 (2026-09-15 14:22 UTC): hypothesis - slow DNS resolution; action - get_dns_latency; observation - normal; verdict - ruled out.",
+    "INC-2227 closed (2026-09-15): cart page timing out; root cause - a feature flag switched on that morning.",
+    "INC-2235 step 1 (2026-09-19 14:10 UTC): hypothesis - a cold Redis cache; action - get_cache_stats; observation - normal; verdict - ruled out.",
+    "INC-2235 step 2 (2026-09-19 14:13 UTC): hypothesis - the external tax API; action - get_dependency_latency; observation - normal; verdict - ruled out.",
+    "INC-2235 step 3 (2026-09-19 14:16 UTC): hypothesis - a backlog in the order-events queue; action - get_queue_lag; observation - normal; verdict - ruled out.",
+    "INC-2235 step 4 (2026-09-19 14:19 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2235 step 5 (2026-09-19 14:22 UTC): hypothesis - the fraud-scorer sidecar; action - get_sidecar_timings; observation - normal; verdict - ruled out.",
+    "INC-2235 closed (2026-09-19): checkout p99 latency at 3.0 s; root cause - payments-gateway connection pool exhaustion.",
+    "INC-2243 step 1 (2026-09-23 14:10 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2243 step 2 (2026-09-23 14:13 UTC): hypothesis - a feature flag switched on this morning; action - get_flag_changes; observation - normal; verdict - ruled out.",
+    "INC-2243 step 3 (2026-09-23 14:16 UTC): hypothesis - the external tax API; action - get_dependency_latency; observation - normal; verdict - ruled out.",
+    "INC-2243 step 4 (2026-09-23 14:19 UTC): hypothesis - payments-gateway connection pool exhaustion; action - get_pool_stats; observation - normal; verdict - ruled out.",
+    "INC-2243 step 5 (2026-09-23 14:22 UTC): hypothesis - slow TLS handshakes at the load balancer; action - get_tls_timings; observation - normal; verdict - ruled out.",
+    "INC-2243 closed (2026-09-23): order confirmation delayed; root cause - a backlog in the order-events queue.",
+    "INC-2251 step 1 (2026-10-01 14:10 UTC): hypothesis - a backlog in the order-events queue; action - get_queue_lag; observation - normal; verdict - ruled out.",
+    "INC-2251 step 2 (2026-10-01 14:13 UTC): hypothesis - slow TLS handshakes at the load balancer; action - get_tls_timings; observation - normal; verdict - ruled out.",
+    "INC-2251 step 3 (2026-10-01 14:16 UTC): hypothesis - disk saturation on the checkout hosts; action - get_disk_stats; observation - normal; verdict - ruled out.",
+    "INC-2251 step 4 (2026-10-01 14:19 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2251 step 5 (2026-10-01 14:22 UTC): hypothesis - the fraud-scorer sidecar; action - get_sidecar_timings; observation - normal; verdict - ruled out.",
+    "INC-2251 closed (2026-10-01): checkout 502s at peak; root cause - a cold Redis cache.",
+    "INC-2259 step 1 (2026-10-05 14:10 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2259 step 2 (2026-10-05 14:13 UTC): hypothesis - slow queries on the orders database; action - get_slow_queries; observation - normal; verdict - ruled out.",
+    "INC-2259 step 3 (2026-10-05 14:16 UTC): hypothesis - the external tax API; action - get_dependency_latency; observation - normal; verdict - ruled out.",
+    "INC-2259 step 4 (2026-10-05 14:19 UTC): hypothesis - payments-gateway connection pool exhaustion; action - get_pool_stats; observation - normal; verdict - ruled out.",
+    "INC-2259 step 5 (2026-10-05 14:22 UTC): hypothesis - disk saturation on the checkout hosts; action - get_disk_stats; observation - normal; verdict - ruled out.",
+    "INC-2259 closed (2026-10-05): guest checkout slow; root cause - the fraud-scorer sidecar.",
+    "INC-2267 step 1 (2026-10-09 14:10 UTC): hypothesis - lock contention on the orders database; action - get_db_locks; observation - normal; verdict - ruled out.",
+    "INC-2267 step 2 (2026-10-09 14:13 UTC): hypothesis - the external tax API; action - get_dependency_latency; observation - normal; verdict - ruled out.",
+    "INC-2267 step 3 (2026-10-09 14:16 UTC): hypothesis - a cold Redis cache; action - get_cache_stats; observation - normal; verdict - ruled out.",
+    "INC-2267 step 4 (2026-10-09 14:19 UTC): hypothesis - a backlog in the order-events queue; action - get_queue_lag; observation - normal; verdict - ruled out.",
+    "INC-2267 step 5 (2026-10-09 14:22 UTC): hypothesis - slow queries on the orders database; action - get_slow_queries; observation - normal; verdict - ruled out.",
+    "INC-2267 closed (2026-10-09): p99 latency at 1.9 s after deploy; root cause - garbage-collection pauses in the checkout service.",
+    "INC-2275 step 1 (2026-10-13 14:10 UTC): hypothesis - garbage-collection pauses in the checkout service; action - get_gc_pauses; observation - normal; verdict - ruled out.",
+    "INC-2275 step 2 (2026-10-13 14:13 UTC): hypothesis - lock contention on the orders database; action - get_db_locks; observation - normal; verdict - ruled out.",
+    "INC-2275 step 3 (2026-10-13 14:16 UTC): hypothesis - slow DNS resolution; action - get_dns_latency; observation - normal; verdict - ruled out.",
+    "INC-2275 step 4 (2026-10-13 14:19 UTC): hypothesis - disk saturation on the checkout hosts; action - get_disk_stats; observation - normal; verdict - ruled out.",
+    "INC-2275 step 5 (2026-10-13 14:22 UTC): hypothesis - a backlog in the order-events queue; action - get_queue_lag; observation - normal; verdict - ruled out.",
+    "INC-2275 closed (2026-10-13): coupon service timeouts; root cause - the external tax API."
+  ],
+  "system": "You are Sleuth, the investigation agent for Tarnwick's checkout service. It is 10:30 UTC on 19 October 2026. Incident INC-2291 (checkout API p99 latency went from 300 ms to 4.1 s at 08:40 today) is still open, and a new run is starting. Use what earlier runs of this investigation established. Tools: get_cache_stats, get_pool_stats, get_sidecar_timings, get_dns_latency, get_gc_pauses, get_dependency_latency, get_tls_timings, get_disk_stats, get_slow_queries, get_db_locks, get_queue_lag, get_flag_changes.",
+  "rule": "A rule-out holds only while nothing it measured has changed since: if the change log shows a later change to that component, the check has to be run again.",
+  "ask_check": "For INC-2291, do we need to check {name} now, or is it already ruled out? Start your answer with CHECK or SKIP, then one sentence.",
+  "ask_plan": "Pick the 7 checks to run next for INC-2291, most useful first. Leave out anything that is still ruled out. Reply with exactly 7 lines, each just one tool name."
 }

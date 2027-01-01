@@ -56,7 +56,7 @@ class App:
         self.job: str | None = None
         self.status = "idle"
         self.error: str | None = None
-        self.world: dict | None = None   # {projects, actors, boundaries}
+        self.world: dict | None = None   # project, actor and boundary ids
         demo.EMIT = self.sink
 
     def sink(self, kind: str, text: str, data: dict) -> None:
@@ -101,8 +101,7 @@ class App:
         self.bus.push("step", f"Step 1/{demo.TOTAL}  Connect — API key, team, workspace", {"index": 1, "total": demo.TOTAL, "title": "Connect"})
         self.cli = demo.connect(api_key=api_key or None, base_url=base_url or None, workspace=workspace or None)
         try:
-            self.world = demo.load_world(self.cli)
-            self.bus.push("world", "", {**self.world, "existing": True})
+            self.bus.push("world", "", {**demo.load_world(self.cli), "existing": True})
         except demo.DemoError:
             pass  # not created yet
         self.bus.push("connected", "", self.state())
@@ -136,15 +135,7 @@ class App:
 
     def ask(self, question: str) -> dict:
         self._ready()
-        question = (question or "").strip()
-        if not question:
-            raise ValueError("pick plan, a suspect, or type a question for the resumed run")
-        rows = demo.ask(self.cli, question[:500])
-        d = demo.load_data()
-        keys = [s["key"] for s in d["suspects"]]
-        q = question.lower() if question.lower() in keys + ["plan"] else None
-        return {"question": question, "q": q, "rows": rows, "asked": demo.question(d, q) if q else question,
-                "truth": q and q != "plan" and ("ruled out in run 1" if demo.suspect(d, q)["checked"] else "never checked")}
+        return demo.ask(self.cli, question)
 
 
 APP = App()
@@ -152,14 +143,8 @@ APP = App()
 
 def data_bundle() -> dict:
     d = demo.load_data()
-    return {"org": d["org"], "agent": d["agent"], "incident": d["incident"], "symptom": d["symptom"],
-            "people": d["people"], "budget": d["budget"], "iterations": d["iterations"], "closing": d["closing"],
-            "opening": d["opening"], "suspects": d["suspects"], "tools": d["tools"], "project_name": d["project_name"],
-            "messages": {a: [dict(m, shown=demo.shown(m)) for m in demo.messages(d, a)] for a in demo.CONVERSED},
-            "records": [demo.record_text(d, it) for it in d["iterations"]],
-            "system": demo.system_prompt(d), "ask_plan": d["ask_plan"], "ask_suspect": d["ask_suspect"],
-            "prefix": demo.PREFIX, "runs": demo.RUNS, "arms": demo.ARM_LABEL, "short": demo.SHORT,
-            "all": list(demo.ALL), "memarms": list(demo.ARMS), "marks": demo.MARK}
+    return {k: d[k] for k in ("incident", "suspects", "lead", "changes", "past", "rule", "opening", "closing", "ask_check", "ask_plan")} | {
+        "kinds": demo.KINDS, "arms": demo.ARMS, "says": demo.SAYS, "prefix": demo.PREFIX, "model": demo.MODEL}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -204,9 +189,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(APP.state())
         if url.path == "/api/data":
             return self._json(data_bundle())
-        if url.path == "/api/report":
-            p = demo.OUT / "report.json"
-            return self._json(json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"error": "no report yet"})
         if url.path == "/api/stream":
             return self._stream(int(parse_qs(url.query).get("since", ["0"])[0]))
         return self._json({"error": "not found"}, 404)
@@ -224,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
                 APP.cleanup()
                 return self._json(APP.state())
             if url.path == "/api/ask":
-                return self._json(APP.ask(body.get("question", "")))
+                return self._json(APP.ask(str(body.get("question") or "")))
             return self._json({"error": "not found"}, 404)
         except (demo.DemoError, demo.CLIError, RuntimeError, ValueError) as e:
             return self._json({"error": str(e)}, 400)
