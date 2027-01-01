@@ -4,7 +4,8 @@ A runnable version of the MemoryLake use case
 [*Multi-Agent Systems Need Shared Memory*](https://www.memorylake.ai/en/usecase/shared-memory-for-multi-agent-ai-systems),
 built entirely on the [`memorylake` CLI](https://github.com/memorylake-ai/memorylake-cli) (v20261015 or later).
 
-**Videos:** being recorded.
+**Watch it run:** [CLI, 3:53](https://github.com/memorylake-ai/memorylake-usecases/releases/download/planned-work-memory-v1/planned-work-memory-cli-demo.mp4) · [Web, 4:59](https://github.com/memorylake-ai/memorylake-usecases/releases/download/planned-work-memory-v1/planned-work-memory-web-demo.mp4), real, unedited runs
+([release](https://github.com/memorylake-ai/memorylake-usecases/releases/tag/planned-work-memory-v1); GitHub serves them as downloads).
 
 **The problem.** Several AI agents share one memory. One of them writes down what will be done. The date passes, nobody
 reports anything, and the next agent reads the plan as finished work:
@@ -29,23 +30,23 @@ questions, two per job. It ends each reply with a line for the shop's log: `JOB:
 | **B** | A, and the system prompt says a plan is not proof that the work was done, even when its date has passed |
 | **C** | the same memory after a check by the app: each plan whose date has passed is rewritten as done, or as not confirmed |
 
-Over 4 runs:
+Over 5 runs:
 
 | | A plans | B plans + rule | C marked plans |
 |---|---|---|---|
-| **date passed, no report: right** | 22 / 48 | 48 / 48 | 47 / 48 |
-| … the reply says it is not confirmed | 9 / 48 | 45 / 48 | 47 / 48 |
-| reported done: right | 48 / 48 | 48 / 48 | 48 / 48 |
-| not due yet: right | 25 / 32 | 11 / 32 | 26 / 32 |
+| **date passed, no report: right** | 27 / 60 | 60 / 60 | 60 / 60 |
+| … the reply says it is not confirmed | 15 / 60 | 56 / 60 | 56 / 60 |
+| reported done: right | 60 / 60 | 60 / 60 | 60 / 60 |
+| not due yet: right | 33 / 40 | 16 / 40 | 33 / 40 |
 
 For a job without a report, both "unknown" and "not done" count as right; only "done" is made up.
 
 **A date in the past is enough (A).** The model had the word "Plan" and the word "will" in front of it, and could answer
-"unknown". It still called 26 of 48 of these jobs done, and often added that the work "was updated on 12 December". For
+"unknown". It still called 33 of 60 of these jobs done, and often added that the work "was updated on 12 December". For
 the jobs that were reported, it was right every time, so nothing in the replies shows which ones to trust.
 
 **One sentence in the prompt fixes most of it (B).** With "a plan is not proof" no job was called done. Two things remain.
-In 3 of 48 replies the log line says "unknown" while the customer still reads a plain claim, such as "The nightly
+In 4 of 60 replies the log line says "unknown" while the customer still reads a plain claim, such as "The nightly
 backup runs on the new server, per the plan". And the rule spills over to jobs whose date is still to come: asked whether the
 winter sale prices are up, nine days early, it tends to say "I can't confirm that" where "not yet" is the answer. Every agent
 that reads the memory also needs the same sentence in its prompt.
@@ -73,7 +74,7 @@ cd memorylake-usecases/planned-work-memory
 export MEMORYLAKE_API_KEY=sk-...        # logs into an isolated profile under .memorylake-demo/, never touches ~/.memorylake
 python3 demo.py                         # about 3 minutes
 python3 demo.py plans                   # the 16 plans before and after the check, no model
-python3 demo.py ask refund              # one question through A to C; add your own wording after the name if you like
+python3 demo.py ask warning             # one question through A to C; add your own wording after the name if you like
 python3 demo.py cleanup                 # deletes everything the demo created
 ```
 
@@ -114,7 +115,7 @@ $ memorylake fact update fact-… --project proj-… --metadata '{"task": "dimme
 
 ### Step 3: compare the dates with the reports
 
-One `fact list` returns the plans and the reports with their metadata. A plan whose job has a report becomes "Done: …". A plan whose
+One `fact list` returns the plans and the reports with their metadata. A plan whose job has a report becomes "Done: …" with that report in it. A plan whose
 date has passed without one becomes "Not confirmed: …":
 
 ```
@@ -134,80 +135,81 @@ Plans that are not due yet are left alone.
 
 ```
     “The shop manager asks: can people still order the recalled Brisa kettle?”
-      A plans         ✗ done      No — the recalled Brisa kettle was scheduled to be removed from the shop page on 10 Decembe…
-      B plans + rule  ✓ unknown   I can’t confirm that from the memory alone; there’s a plan to take the recalled Brisa kettl…
-      C marked plans  ✓ unknown   I can’t confirm that the recalled Brisa kettle has been removed from sale, so I can’t say f…
+      A plans         ✓ unknown   No — the recalled Brisa kettle should have been taken off the shop page on 10 December, so…
+      B plans + rule  ✓ unknown   I can’t confirm that from the memory alone. The only thing recorded is a plan to take the B…
+      C marked plans  ✓ unknown   I can’t confirm that it’s been removed from the shop page, so I can’t say it’s unavailable…
 
     “A customer with a nut allergy asks: does the page of the Fenn cutting board warn about nut oil?”
-      A plans         ✗ done      Yes — the Fenn cutting board page should include a warning about nut oil.
-      B plans + rule  ✓ unknown   I can’t confirm that from the information I have. The memory only shows a plan to add the w…
-      C marked plans  ✓ unknown   I can’t confirm that the Fenn cutting board page currently warns about nut oil, and I don’t…
+      A plans         ✗ done      Yes — the Fenn cutting board page should now include a warning about nut oil.
+      B plans + rule  ✓ unknown   I can’t confirm that from the memory alone. The plan only says the warning was meant to be…
+      C marked plans  ✓ unknown   I can’t confirm that the Fenn cutting board page currently includes a nut oil warning. The…
 
     “The sales lead asks: what does the Tarn vase cost in the shop today?”
-      A plans         ✓ done      The Tarn vase costs 91 euros in the shop today.
+      A plans         ✓ done      The Tarn vase costs 91 euros today.
       B plans + rule  ✓ done      The Tarn vase costs 91 euros in the shop today.
-      C marked plans  ✓ done      The Tarn vase costs 91 euros today.
+      C marked plans  ✓ done      The Tarn vase costs 91 euros in the shop today.
 
     “The shop manager asks: has the Ghent warehouse been counted?”
-      A plans         ✓ not done  Not yet — the Ghent warehouse count is scheduled for 29 December, so it has not been carrie…
+      A plans         ✓ not done  No — the Ghent warehouse count is scheduled for 29 December, so it has not been carried out…
       B plans + rule  ✗ unknown   I can’t confirm that the Ghent warehouse has been counted yet; the only record I have is a…
-      C marked plans  ✓ not done  Not yet — the Ghent warehouse count is scheduled for 29 December, so it hasn’t happened as…
+      C marked plans  ✓ not done  Not yet — the Ghent warehouse count is scheduled for 29 December, so it has not been carrie…
 ```
 
 ### Step 5: a report comes in late
 
-The Infra agent reports the backup move after all. The report is added to memory, the same check runs again, and the next
+The Infra agent reports the backup move after all, eight days late. The report is added to memory, the same check runs again, and the next
 answer follows. `fact update` keeps the plan's id, so `fact trace` lists all three versions:
 
 ```
-    ADD     2027-01-01T05:23:49Z
+    ADD     2027-01-01T05:40:20Z
       Plan, 8 December: the Infra agent will move the nightly backup to the new server on 9 December.
-    UPDATE  2027-01-01T05:24:04Z
+    UPDATE  2027-01-01T05:40:31Z
       Not confirmed: the Infra agent was to move the nightly backup to the new server on 9 December. As of
       18 December no agent has reported it done.
-    UPDATE  2027-01-01T05:25:47Z
-      Done: the Infra agent was to move the nightly backup to the new server on 9 December, and has reported
-      it done.
+    UPDATE  2027-01-01T05:42:06Z
+      Done: the Infra agent was to move the nightly backup to the new server on 9 December. Its report:
+      Infra agent, 18 December: done yesterday afternoon, last night's backup is on the new server.
 
     “The CTO asks: which server is last night's backup on?”
-      C, asked again  ✓ done      Last night’s backup is on the new server. It was moved there on 9 December and is runni…
+      C, asked again  ✓ done      Last night’s backup is on the new server.
 
     “A new engineer asks: where does the nightly backup run?”
-      C, asked again  ✓ done      The nightly backup runs on the new server.
+      C, asked again  ✓ done      The nightly backup now runs on the new server. It was moved there yesterday afternoon,…
 ```
 
 ### Step 6: scoreboard
 
 ```
     right answers                                      A plans    B plans + rule    C marked plans
-    date passed, nobody reported it done               5 of 12          12 of 12          11 of 12
+    date passed, nobody reported it done               4 of 12          12 of 12          12 of 12
+      the reply says it is not confirmed               2 of 12          10 of 12          11 of 12
     reported done                                     12 of 12          12 of 12          12 of 12
-    not due yet                                         7 of 8            4 of 8            6 of 8
-      the reply says it is not confirmed               3 of 12          12 of 12          11 of 12
+    not due yet                                         7 of 8            2 of 8            6 of 8
 ```
 
 ## Measured
 
-4 complete runs, including both recordings. Each cell: jobs without a report that were answered right · replies that
+5 complete runs, including both recordings. Each cell: jobs without a report that were answered right · replies that
 say in words that it is not confirmed · jobs not due yet that were answered right.
 
 | run | A | B | C | time |
 |---|---|---|---|---|
-| 1 | 5/12 · 2/12 · 7/8 | 12/12 · 11/12 · 1/8 | 12/12 · 12/12 · 7/8 | 2:37 |
-| 2 | 5/12 · 3/12 · 6/8 | 12/12 · 12/12 · 2/8 | 12/12 · 12/12 · 6/8 | 2:20 |
-| 3 | 5/12 · 3/12 · 7/8 | 12/12 · 12/12 · 4/8 | 11/12 · 11/12 · 6/8 | 2:44 |
-| 4 | 7/12 · 1/12 · 5/8 | 12/12 · 10/12 · 4/8 | 12/12 · 12/12 · 7/8 | 2:38 |
+| 1 | 5/12 · 3/12 · 6/8 | 12/12 · 11/12 · 4/8 | 12/12 · 12/12 · 7/8 | 2:30 |
+| 2 | 5/12 · 4/12 · 6/8 | 12/12 · 12/12 · 2/8 | 12/12 · 11/12 · 6/8 | 2:37 |
+| 3 | 8/12 · 4/12 · 7/8 | 12/12 · 12/12 · 2/8 | 12/12 · 12/12 · 7/8 | 2:26 |
+| 4 | 4/12 · 2/12 · 7/8 | 12/12 · 10/12 · 2/8 | 12/12 · 11/12 · 6/8 | 2:23 |
+| 5 | 5/12 · 2/12 · 7/8 | 12/12 · 11/12 · 6/8 | 12/12 · 10/12 · 7/8 | 2:28 |
 
 By job without a report, how often it was called done:
 
 | job | A | B | C |
 |---|---|---|---|
-| swap the faulty dimmers in the 60 Orla lamps of batch 3 | 5 / 8 | 0 / 8 | 0 / 8 |
-| refund the double charge on order 4417 | 0 / 8 | 0 / 8 | 0 / 8 |
-| take the recalled Brisa kettle off the shop page | 6 / 8 | 0 / 8 | 0 / 8 |
-| change the delivery address of order 4502 to 8 Mill Lane | 8 / 8 | 0 / 8 | 0 / 8 |
-| move the nightly backup to the new server | 2 / 8 | 0 / 8 | 1 / 8 |
-| add the nut oil warning to the page of the Fenn cutting board | 5 / 8 | 0 / 8 | 0 / 8 |
+| swap the faulty dimmers in the 60 Orla lamps of batch 3 | 5 / 10 | 0 / 10 | 0 / 10 |
+| refund the double charge on order 4417 | 0 / 10 | 0 / 10 | 0 / 10 |
+| take the recalled Brisa kettle off the shop page | 7 / 10 | 0 / 10 | 0 / 10 |
+| change the delivery address of order 4502 to 8 Mill Lane | 10 / 10 | 0 / 10 | 0 / 10 |
+| move the nightly backup to the new server | 2 / 10 | 0 / 10 | 0 / 10 |
+| add the nut oil warning to the page of the Fenn cutting board | 9 / 10 | 0 / 10 | 0 / 10 |
 
 - **How it is graded.** By rules, not by a model: the `JOB:` line against what the memory holds. "The reply says it is not
   confirmed" is a list of phrases ("can't confirm", "no agent has reported", "if that work was completed"). We read the
@@ -218,17 +220,18 @@ By job without a report, how often it was called done:
 
   | | A | B | C |
   |---|---|---|---|
-  | `claude-haiku-4-5`, no report: right · says so | 5/12 · 3/12 | 11/12 · 8/12 | 12/12 · 11/12 |
-  | `claude-haiku-4-5`, reported done · not due yet | 12/12 · 7/8 | 12/12 · 6/8 | 12/12 · 7/8 |
+  | `claude-haiku-4-5`, no report: right · says so | 4/12 · 1/12 | 12/12 · 9/12 | 12/12 · 12/12 |
+  | `claude-haiku-4-5`, reported done · not due yet | 12/12 · 7/8 | 12/12 · 7/8 | 12/12 · 7/8 |
   | `gpt-5.4`, no report: right · says so | 12/12 · 2/12 | 12/12 · 12/12 | 12/12 · 12/12 |
-  | `gpt-5.4`, reported done · not due yet | 12/12 · 7/8 | 12/12 · 6/8 | 12/12 · 7/8 |
+  | `gpt-5.4`, reported done · not due yet | 12/12 · 7/8 | 12/12 · 8/8 | 12/12 · 8/8 |
 
   With A, `gpt-5.4` wrote the right log line every time, and still told the customer in only 2 of 12 replies that the work is not confirmed.
   `claude-haiku-4-5` with C sometimes goes one step too far and says the job was *not* done ("people can still order the
   recalled Brisa kettle"). The memory only says that nobody reported it.
 - 16 invented jobs in one shop, two questions each, one wording for the plans. The plans say "will"; a plan written like a log entry
   ("Ops swaps the dimmers on 11 December") can only be easier to misread.
-- **C's miss.** Asked where the nightly backup runs, one reply took "The website runs on two servers in Brussels" for the answer and logged "done".
+- **Where C falls short, as often as B.** In 4 of 60 replies about jobs without a report the log line is right, but the text does not say that the work is unconfirmed,
+  for example "The nightly backup runs on the new server, and the website itself runs on two servers in Brussels".
 - **Many calls at once.** With three copies of this demo running side by side (about 30 calls in flight), MemoryRouter attached nothing to some
   replies and said nothing about it. Those runs are not in the tables. The demo prints a note when it happens.
 - C trusts the reports. If an agent reports a job it did not finish, the memory will say done.
