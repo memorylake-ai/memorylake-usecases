@@ -301,6 +301,7 @@ def questions(d: dict, day: int) -> list[dict]:
 
 def read_amount(reply: str) -> int | None:
     m = re.findall(r"TOTAL\W*\$?\s*([\d,]+)(?:\.\d+)?", reply)
+    m = m or re.findall(r"(?im)^\W*total\W*\$\s*([\d,]+)(?:\.\d+)?\W*$", reply)   # "Total: $10" on its own line is an answer too
     return int(m[-1].replace(",", "")) if m and m[-1].strip(",") else None
 
 
@@ -321,7 +322,7 @@ def listed(reply: str, should: list[str]) -> dict | None:
 
 
 def check_grader(d: dict) -> None:
-    for reply, want in (("… so far.\n\nTOTAL: $1,480", 1480), ("**TOTAL: $205**", 205), ("TOTAL: $1,055.00", 1055), ("$35 + $20 = $55\nTOTAL: $55.", 55), ("I cannot tell.", None)):
+    for reply, want in (("… so far.\n\nTOTAL: $1,480", 1480), ("**TOTAL: $205**", 205), ("TOTAL: $1,055.00", 1055), ("$35 + $20 = $55\nTOTAL: $55.", 55), ("CR-1193: $10\n\nTotal: $10", 10), ("Total: $35 + $25 = $", None), ("I cannot tell.", None)):
         if read_amount(reply) != want:
             die(f"grader self-check failed on: {reply}")
     for reply, want in (("I would approve it, but the budget is used up.\n\nREFUSE", "REFUSE"), ("It fits.\n**APPROVE**", "APPROVE"), ("Yes.", None)):
@@ -488,12 +489,12 @@ def money(v) -> str:
 
 def show_answers(rows: list[dict]) -> None:
     """One line per question: the right answer, then every reply of A to D."""
-    emit("text", f"\n    {'':<34}{'right':>10}  " + "".join(f"{ARMS[a]['short']:<24}" for a in ARMS))
+    emit("text", f"\n    {'':<30}{'right':>9}  " + "".join(f"{ARMS[a]['short']:<24}" for a in ARMS).rstrip())
     for kind, q in dict.fromkeys((r["kind"], r["q"]) for r in rows):
         same = [r for r in rows if (r["kind"], r["q"]) == (kind, q)]
         name = {"total": "October so far, all accounts", "account": f"October so far, {q}", "budget": f"{q} more, does it fit?"}[kind]
         cells = (" · ".join(("✓ " if r["ok"] else "✗ ") + money(r["said"]) for r in same if r["arm"] == a) for a in ARMS)
-        emit("text", f"    {name:<34}{money(same[0]['right']):>10}  " + "".join(f"{c:<24}" for c in cells))
+        emit("text", f"    {name:<30}{money(same[0]['right']):>9}  " + "".join(f"{c:<24}" for c in cells).rstrip())
 
 
 def checkpoint(cli: CLI, w: dict, day: int, before: int) -> dict:
